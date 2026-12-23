@@ -147,16 +147,22 @@ export interface Generated {
 
 export type CopyField = "password" | "username" | "note" | "code";
 
-/** The items of a domain, and how many this device cannot open yet. */
+/** The items of a domain, and how many this device cannot show. */
 export interface Listing {
   items: Summary[];
   /** Items written with keys that have not reached this device (ADR-0011). */
   unreadable: number;
+  /** Items of kinds that only a newer version of ZeroPass knows. */
+  newer: number;
+}
+
+/** What to say about the items a newer version of ZeroPass made. */
+export function newerNotice(count: number): string {
+  const made = count === 1 ? "1 item was" : `${count} items were`;
+  return `${made} made by a newer version of ZeroPass on another device. Update ZeroPass on this PC to see ${count === 1 ? "it" : "them"}.`;
 }
 
 export const items = {
-  list: (domain: DomainName) =>
-    invoke<Listing>("list_items", { domain }).then((listing) => listing.items),
   listing: (domain: DomainName) => invoke<Listing>("list_items", { domain }),
   get: (id: string) => invoke<Details>("get_item", { id }),
   revealPassword: (id: string) => invoke<string>("reveal_password", { id }),

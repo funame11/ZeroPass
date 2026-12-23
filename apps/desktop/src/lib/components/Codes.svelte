@@ -6,6 +6,7 @@
     errorMessage,
     isCommandError,
     items,
+    newerNotice,
     type DomainState,
     type Summary,
   } from "../api";
@@ -38,6 +39,7 @@
   let entries: Entry[] = $state([]);
   /** Codes made with keys that have not reached this device (ADR-0011). */
   let unreadable = $state(0);
+  let newer = $state(0);
   let busy = $state(false);
   let error = $state("");
   let adding = $state(false);
@@ -86,6 +88,7 @@
     try {
       const listing = await items.listing("totp");
       unreadable = listing.unreadable;
+      newer = listing.newer;
       const list = listing.items.sort(byTitle);
       entries = await Promise.all(
         list.map(async (summary) => {
@@ -214,6 +217,9 @@
       </button>
     </div>
   {:else}
+    {#if newer > 0}
+      <p class="notice warn">{newerNotice(newer)}</p>
+    {/if}
     {#if unreadable > 0}
       <div class="notice warn unreadable">
         <p>

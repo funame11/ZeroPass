@@ -30,7 +30,7 @@ use crate::keyslots::{PasswordSlot, PlainSlot, SlotKind};
 use crate::model::{Content, Item, TotpEntry};
 use crate::store::Place;
 use crate::totp::{self, TotpCode};
-use crate::{HistoryEntry, Store, VaultError};
+use crate::{HistoryEntry, LeftOut, Store, VaultError};
 
 /// Minimum length of a master password, in characters.
 pub const MIN_MASTER_PASSWORD_CHARS: usize = 12;
@@ -140,6 +140,16 @@ impl Keys {
             .ok_or(VaultError::Locked(D::ID))?;
         unlocked.last_used_ms = now_ms;
         unlocked.key.downcast_ref().ok_or(VaultError::Locked(D::ID))
+    }
+
+    /// The keys of domain `D` as they are, without recording a use or taking
+    /// in what has arrived since: right after [`Vault::key`], to hold those of
+    /// several domains at once.
+    pub(crate) fn held<D: Domain>(&self) -> Result<&KeyRing<D>, VaultError> {
+        self.0[Self::index(D::ID)]
+            .as_ref()
+            .and_then(|unlocked| unlocked.key.downcast_ref())
+            .ok_or(VaultError::Locked(D::ID))
     }
 
     fn remove(&mut self, domain: DomainId) {
@@ -452,6 +462,7 @@ impl Vault {
     pub(crate) fn after_unlock<D: Domain>(&mut self) -> Result<(), VaultError> {
         if !self.store.is_provisioned()? {
             let signer = self.store.provision_device(&default_device_name())?;
+            self.store.sign_unsigned_tombstones(&signer)?;
             self.give_device_key::<D>(&signer)?;
         }
         let signer = match self.signer_from::<Password>()? {
@@ -620,19 +631,18 @@ impl Vault {
         self.store.get_content(key, item_id)
     }
 
-    /// Lists the live items of domain `D`, leaving out those the keys held
-    /// here do not open (see [`Self::list_readable`]).
+    /// Lists the live items of domain `D`, leaving out those this device cannot
+    /// show (see [`Self::list_readable`]).
     pub fn list<D: Domain>(&mut self) -> Result<Vec<(ItemId, Content)>, VaultError> {
         let key = Self::key::<D>(&mut self.keys, &self.store, &self.auto_lock)?;
         self.store.list_items(key)
     }
 
-    /// Like [`Self::list`], and how many live items of the domain the keys
-    /// held here do not open (written with a key another device made, which
-    /// has not reached this one: ADR-0011).
+    /// Like [`Self::list`], and how many live items of the domain are left out,
+    /// and why (see [`LeftOut`]).
     pub fn list_readable<D: Domain>(
         &mut self,
-    ) -> Result<(Vec<(ItemId, Content)>, usize), VaultError> {
+    ) -> Result<(Vec<(ItemId, Content)>, LeftOut), VaultError> {
         let key = Self::key::<D>(&mut self.keys, &self.store, &self.auto_lock)?;
         self.store.list_readable_items(key)
     }

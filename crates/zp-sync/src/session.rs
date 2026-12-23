@@ -24,7 +24,7 @@
 
 use std::collections::VecDeque;
 
-use zp_crypto::DeviceId;
+use zp_crypto::{DeviceId, SignatureBytes};
 
 use crate::wire::{self, Body, Envelope, Hello, Ops, Progress};
 use crate::{
@@ -36,6 +36,11 @@ pub const PROTOCOL_VERSION: u32 = 1;
 
 /// Ops are batched until a message reaches about this size.
 const BATCH_TARGET_LEN: usize = 256 * 1024;
+/// The most the ops of a message may take up, which leaves room for what is
+/// around them.
+const MAX_BATCH_LEN: usize = wire::MAX_MESSAGE_LEN - 64;
+/// The tag and the length in front of each op of a message, at most.
+const OP_FRAMING_LEN: usize = 5;
 /// At most this many ops are read from the store at a time.
 const READ_CHUNK: usize = 256;
 
@@ -118,9 +123,13 @@ impl Session {
             records: registry.records().map(Into::into).collect(),
             revocations: registry.revocations().map(Into::into).collect(),
         }))?);
-        outbox.push_back(Envelope::encode_body(Body::Vector(
-            (&log.version_vector()?).into(),
-        ))?);
+        let mut vector = wire::Vector::from(&log.version_vector()?);
+        for entry in &mut vector.entries {
+            if let Some(head) = signature_of(log, wire::device_id(&entry.device_id)?, entry.seq)? {
+                entry.head = head.to_vec();
+            }
+        }
+        outbox.push_back(Envelope::encode_body(Body::Vector(vector))?);
 
         Ok(Self {
             channel_peer,
@@ -227,8 +236,28 @@ impl Session {
                 self.expect = Expect::Vector;
             }
             (Expect::Vector, Body::Vector(vector)) => {
-                let theirs = VersionVector::try_from(vector)?;
                 let mine = log.version_vector()?;
+                for entry in &vector.entries {
+                    let device = wire::device_id(&entry.device_id)?;
+                    if entry.head.is_empty() || entry.seq > mine.get(&device) {
+                        continue;
+                    }
+                    // Both hold this op, so it must be the same one. A device
+                    // whose file was put back from an older copy has given the
+                    // numbers it had used before to other changes; equal
+                    // vectors would hide that, and the two would differ for
+                    // good without anyone noticing.
+                    if signature_of(log, device, entry.seq)?
+                        .is_some_and(|held| held.as_slice() != entry.head)
+                    {
+                        return Err(SyncError::ConflictingOp {
+                            device,
+                            seq: entry.seq,
+                        }
+                        .into());
+                    }
+                }
+                let theirs = VersionVector::try_from(vector)?;
                 self.pending = Some(
                     mine.ahead_of(&theirs)
                         .into_iter()
@@ -293,7 +322,7 @@ impl Session {
             };
             let mut batch = Vec::new();
             let mut batch_len = 0;
-            while batch_len < BATCH_TARGET_LEN {
+            'batch: while batch_len < BATCH_TARGET_LEN {
                 let Some(range) = pending.front_mut() else {
                     break;
                 };
@@ -304,7 +333,12 @@ impl Session {
                 let mut taken = 0;
                 for op in wanted {
                     let message = wire::OpMsg::from(&op);
-                    batch_len += prost::Message::encoded_len(&message) + 4;
+                    let len = prost::Message::encoded_len(&message) + OP_FRAMING_LEN;
+                    if !batch.is_empty() && batch_len + len > MAX_BATCH_LEN {
+                        // It starts the next message.
+                        break 'batch;
+                    }
+                    batch_len += len;
                     range.after = op.body.seq;
                     batch.push(message);
                     taken += 1;
@@ -331,6 +365,22 @@ impl Session {
         }
         Ok(None)
     }
+}
+
+/// The signature of op number `seq` of `device`, if the log holds it signed.
+fn signature_of<L: OpLog>(
+    log: &L,
+    device: DeviceId,
+    seq: u64,
+) -> Result<Option<SignatureBytes>, L::Error> {
+    let Some(before) = seq.checked_sub(1) else {
+        return Ok(None);
+    };
+    Ok(log
+        .ops_after(device, before, 1)?
+        .first()
+        .filter(|op| op.body.seq == seq)
+        .map(|op| op.signature))
 }
 
 /// Runs two sessions against each other in memory until neither has anything

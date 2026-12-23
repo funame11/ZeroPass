@@ -62,6 +62,10 @@ private fun ItemList(model: VaultModel) {
             if (unreadable > 0u) {
                 Text("$unreadable item(s) were written with keys this phone has not received yet.", style = MaterialTheme.typography.bodySmall)
             }
+            val newer = state.items?.newer ?: 0u
+            if (newer > 0u) {
+                Text("$newer item(s) were made by a newer version of ZeroPass. Update the app to see them.", style = MaterialTheme.typography.bodySmall)
+            }
         }
         val items = state.items?.items.orEmpty()
         if (items.isEmpty()) {

@@ -21,7 +21,7 @@
 | パスワード KDF | **Argon2id**（`argon2`） | メモリハードで GPU/ASIC 耐性。OWASP 推奨 |
 | 鍵導出 / MAC | **HKDF-SHA256**（`hkdf`）, `hmac`, `sha2`, `sha1`（TOTP 互換用のみ） | 鍵ドメイン分離のための標準構成 |
 | 鍵交換 / 署名 | **X25519**（`x25519-dalek`）, **Ed25519**（`ed25519-dalek`） | 端末 ID 鍵・ペアリング用 |
-| セキュアチャネル | **Noise Protocol**（`snow`）: ペアリング `XXpsk3` / 通常同期 `KK` | TLS と違い CA 不要＝サーバーレスに適合。QR の使い捨て秘密を PSK に混ぜ MITM を排除、ペア済み端末は静的鍵ピン留め |
+| セキュアチャネル | **Noise Protocol**（`snow`）: ペアリング `XXpsk3` / 通常同期 `IK`（ADR-0005） | TLS と違い CA 不要＝サーバーレスに適合。QR の使い捨て秘密を PSK に混ぜ MITM を排除、ペア済み端末は静的鍵ピン留め |
 | パスキー | **P-256 ECDSA (ES256)** 必須（`p256`）, EdDSA 対応, CBOR は `ciborium`。1Password 製 `passkey` クレート群の採用を P5-01 で評価 | WebAuthn の事実上必須アルゴリズム。RS256 は `rsa` クレートのタイミング脆弱性（Marvin）を踏まえ初期スコープ外 |
 | 秘密のメモリ管理 | `zeroize`, `secrecy`, ページロック（`VirtualLock`/`mlock`） | スワップ・コアダンプへの漏出防止 |
 | 乱数 | `getrandom`（OS CSPRNG のみ） | 独自 RNG を持たない |

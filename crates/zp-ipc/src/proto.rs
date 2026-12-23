@@ -1303,6 +1303,10 @@ pub struct Items {
     /// here do not open them (ADR-0011).
     #[prost(uint32, tag = "2")]
     pub unreadable: u32,
+    /// How many are left out because a newer version of ZeroPass made them, of
+    /// a kind this one does not know.
+    #[prost(uint32, tag = "3")]
+    pub newer: u32,
 }
 
 /// What a list shows of an item. No secrets.

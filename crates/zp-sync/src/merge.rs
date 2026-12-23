@@ -33,14 +33,13 @@ pub enum Placement {
 /// of its author's ops are already held.
 ///
 /// Checks, in order: shape and signature (against the registry), position in the
-/// author's sequence, and the clock stamp against the local time `now_ms`.
+/// author's sequence, and that the clock stamp is one a version may have.
 /// Neither a vault key nor an unlocked vault is needed.
 pub fn check_incoming(
     op: &Op,
     vault_id: &VaultId,
     registry: &Registry,
     held_seq: u64,
-    now_ms: u64,
 ) -> Result<Incoming, SyncError> {
     // Ops of revoked devices stay verifiable: they are part of the history.
     op.verify(vault_id, registry.sign_pk(&op.body.device_id)?)?;
@@ -54,7 +53,7 @@ pub fn check_incoming(
             got: op.body.seq,
         });
     }
-    if !is_acceptable(op.body.hlc, now_ms) {
+    if !is_acceptable(op.body.hlc) {
         return Err(SyncError::ClockSkew);
     }
     Ok(Incoming::Next)

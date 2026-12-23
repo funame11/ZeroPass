@@ -424,6 +424,14 @@ impl Remote {
                         items.unreadable
                     )?;
                 }
+                if items.newer > 0 {
+                    writeln!(
+                        out,
+                        "{} more were made by a newer version of ZeroPass; update ZeroPass on \
+                        this device to see them",
+                        items.newer
+                    )?;
+                }
             }
             Command::SetUp { domain } => self.set_up(DomainId::from(domain), out)?,
             Command::Totp { id, copy } => {

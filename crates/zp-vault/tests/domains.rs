@@ -228,13 +228,13 @@ fn what_another_device_wrote_with_its_own_key_is_left_out_and_counted() {
     laptop.vault.insert(passkey("laptop.example")).unwrap();
 
     sync(&pc.path, &laptop.path);
-    let (readable, unreadable) = pc.vault.list_readable::<Passkey>().unwrap();
+    let (readable, left_out) = pc.vault.list_readable::<Passkey>().unwrap();
     assert_eq!(readable.len(), 1);
-    assert_eq!(unreadable, 1);
+    assert_eq!(left_out.no_key, 1);
     assert_eq!(pc.vault.list::<Passkey>().unwrap().len(), 1);
     let mut laptop = Vault::open(&laptop.path).unwrap();
     laptop.unlock_hardware::<Passkey>(&laptop_hw).unwrap();
-    assert_eq!(laptop.list_readable::<Passkey>().unwrap().1, 1);
+    assert_eq!(laptop.list_readable::<Passkey>().unwrap().1.no_key, 1);
 
     // An export would pass for a complete copy: refused.
     assert!(matches!(
@@ -329,7 +329,7 @@ fn devices_that_set_up_a_domain_alone_merge_their_keys() {
     let on_pc = pc.vault.insert(passkey("pc.example")).unwrap();
     let on_laptop = laptop.vault.insert(passkey("laptop.example")).unwrap();
     sync(&pc.path, &laptop.path);
-    assert_eq!(pc.vault.list_readable::<Passkey>().unwrap().1, 1);
+    assert_eq!(pc.vault.list_readable::<Passkey>().unwrap().1.no_key, 1);
 
     let vault_id = pc.vault.vault_id();
     let from_pc = pc.vault.hand_over_keys().unwrap();
@@ -346,8 +346,8 @@ fn devices_that_set_up_a_domain_alone_merge_their_keys() {
         [DomainId::Passkey]
     );
     for vault in [&mut pc.vault, &mut laptop.vault] {
-        let (items, unreadable) = vault.list_readable::<Passkey>().unwrap();
-        assert_eq!((items.len(), unreadable), (2, 0));
+        let (items, left_out) = vault.list_readable::<Passkey>().unwrap();
+        assert_eq!((items.len(), left_out.no_key), (2, 0));
         assert_eq!(
             vault.get::<PasskeyCredential>(on_pc).unwrap(),
             passkey("pc.example")
@@ -369,7 +369,7 @@ fn devices_that_set_up_a_domain_alone_merge_their_keys() {
     drop(laptop.vault);
     let mut vault = Vault::open(&laptop.path).unwrap();
     vault.unlock_hardware::<Passkey>(&laptop_hw).unwrap();
-    assert_eq!(vault.list_readable::<Passkey>().unwrap().1, 0);
+    assert_eq!(vault.list_readable::<Passkey>().unwrap().1.no_key, 0);
 }
 
 #[test]

@@ -115,6 +115,24 @@ pub enum VaultError {
     /// A decrypted item could not be parsed.
     #[error("the item content is malformed")]
     MalformedItem,
+    /// An item of a kind this version of ZeroPass does not know: a newer
+    /// version on another device made it.
+    #[error("a newer version of ZeroPass made this item; update ZeroPass on this device")]
+    UnknownItemKind,
+    /// Some items of the domain are of kinds this version does not know.
+    #[error(
+        "{items} item(s) were made by a newer version of ZeroPass; update ZeroPass on this device first"
+    )]
+    UnknownItemKinds {
+        /// How many items.
+        items: usize,
+    },
+    /// The content of an item is larger than [`crate::MAX_ITEM_LEN`].
+    #[error("an item of {} KiB is too large: an item holds {} KiB at most", len.div_ceil(1024), crate::MAX_ITEM_LEN / 1024)]
+    ItemTooLarge {
+        /// The size of its content in bytes.
+        len: usize,
+    },
     /// A TOTP entry is invalid.
     #[error(transparent)]
     Totp(#[from] crate::totp::TotpError),

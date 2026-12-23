@@ -27,6 +27,8 @@ On Windows:
 
 The copy is encrypted like the vault itself. Still, keep it as safe as the device: someone who gets it can try to guess the master password offline (a long master password matters), and while near your other devices, can sync as this device and receive what changes later, encrypted ([Security](security.md#what-zeropass-does-not-protect-against)).
 
+**Never put a copy back in place of the vault file just to go on using it.** Open a copy only with the recovery kit ([Use the recovery kit](#use-the-recovery-kit)). A copy that is simply put back does not know what this device has changed since, and new changes then clash with those your other devices already hold: they refuse to sync with this device, and it has to be revoked and set up again.
+
 ## When something goes wrong
 
 ### You forgot the master password of one device
@@ -84,3 +86,5 @@ An encrypted export opens with its passphrase alone, in any vault:
 2. **Settings > Import > Choose a file…**, pick the `.zpexport` file, enter its passphrase and choose **Import** (or `zp-cli import <file>`). Windows Hello may ask up to twice, for one-time codes and for passkeys.
 
 An import adds new items: importing the same file twice gives two of each. An export cannot be revoked: it keeps revealing what the vault held when you made it, to whoever has the file and its passphrase. Delete old exports you no longer need.
+
+If an import fails half way, nothing of the file is added, and you can try again.

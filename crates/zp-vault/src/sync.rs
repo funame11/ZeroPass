@@ -9,12 +9,13 @@ use std::collections::BTreeMap;
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 use zp_crypto::{DeviceId, VaultId};
 use zp_sync::{
-    ApplyReport, DeviceRecord, Incoming, KeyUpdate, Op, OpLog, Placement, Registry, Revocation,
-    Stamp, SyncError, VersionVector, check_incoming, place,
+    ApplyReport, DeviceRecord, Hlc, Incoming, KeyUpdate, Op, OpLog, Placement, Registry,
+    Revocation, Stamp, SyncError, VersionVector, check_incoming, place,
 };
 
 use crate::items::{
-    ItemRow, current_row, held_seq, insert_version, make_current, set_held_seq, set_hlc_max,
+    ItemRow, current_row, held_seq, hlc_max, insert_version, make_current, set_held_seq,
+    set_hlc_max,
 };
 use crate::{Store, VaultError};
 
@@ -88,7 +89,7 @@ impl OpLog for Store {
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         let mut held: BTreeMap<DeviceId, u64> = BTreeMap::new();
-        let mut newest_stamp = 0;
+        let mut clock = Hlc::resume_after(hlc_max(&tx)?);
         let mut report = ApplyReport::default();
 
         for op in ops {
@@ -97,7 +98,7 @@ impl OpLog for Store {
                 Some(seq) => *seq,
                 None => held_seq(&tx, device)?,
             };
-            match check_incoming(&op, &vault_id, &registry, held_from_author, now_ms)? {
+            match check_incoming(&op, &vault_id, &registry, held_from_author)? {
                 Incoming::Duplicate => {
                     // The same identifier must mean the same op. Ed25519 signatures
                     // are deterministic, so equal signatures mean equal content.
@@ -124,7 +125,7 @@ impl OpLog for Store {
                         hlc: row.hlc,
                         device_id: row.device_id,
                     });
-                    newest_stamp = newest_stamp.max(op.body.hlc);
+                    clock.observe(op.body.hlc, now_ms);
                     held.insert(device, op.body.seq);
 
                     let placement = place(current_stamp, op.body.stamp());
@@ -144,8 +145,9 @@ impl OpLog for Store {
         for (device, seq) in held {
             set_held_seq(&tx, device, seq)?;
         }
-        // Later local versions must order after everything received.
-        set_hlc_max(&tx, newest_stamp)?;
+        // Later local versions order after everything received, except what a
+        // wrong clock put far ahead.
+        set_hlc_max(&tx, clock.last())?;
         tx.commit()?;
         Ok(report)
     }

@@ -98,6 +98,11 @@ pub(crate) struct VectorEntry {
     pub(crate) device_id: Vec<u8>,
     #[prost(uint64, tag = "2")]
     pub(crate) seq: u64,
+    /// The signature of that device's op number `seq`, in the vector that opens
+    /// a session: two devices that hold different ops under one number find out
+    /// here. Empty if it is not given.
+    #[prost(bytes = "vec", tag = "3")]
+    pub(crate) head: Vec<u8>,
 }
 
 #[derive(Clone, PartialEq, Message)]
@@ -245,6 +250,7 @@ impl From<&VersionVector> for Vector {
                 .map(|(device, seq)| VectorEntry {
                     device_id: device.as_bytes().to_vec(),
                     seq,
+                    head: Vec::new(),
                 })
                 .collect(),
         }
@@ -501,6 +507,7 @@ mod tests {
             entries: vec![VectorEntry {
                 device_id: vec![1; 3],
                 seq: 1,
+                head: Vec::new(),
             }],
         };
         assert!(VersionVector::try_from(bad).is_err());
