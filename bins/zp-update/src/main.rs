@@ -1,7 +1,7 @@
 //! ZeroPass update checks for Windows (ADR-0016, `docs/spec/update.md` §6).
 //!
 //! Reads the update information of the latest release of
-//! github.com/makomo-oss/ZeroPass (`update.json`), checks its signature with
+//! github.com/funame11/ZeroPass (`update.json`), checks its signature with
 //! the owner's public key, and says whether it names a newer version than
 //! the one installed; `install` downloads that version's setup, checks its
 //! size and SHA-256 against the signed information, and runs it. The
@@ -33,9 +33,9 @@ use crate::settings::{Due, Settings};
 /// Where the update information and its signature are, under the latest
 /// release.
 #[cfg(windows)]
-const LATEST: &str = "/makomo-oss/ZeroPass/releases/latest/download";
+const LATEST: &str = "/funame11/ZeroPass/releases/latest/download";
 /// A release's page, for its notes.
-const RELEASE_PAGE: &str = "https://github.com/makomo-oss/ZeroPass/releases/tag";
+const RELEASE_PAGE: &str = "https://github.com/funame11/ZeroPass/releases/tag";
 const INFO_FILE: &str = "update.json";
 const SIGNATURE_FILE: &str = "update.json.minisig";
 
@@ -489,7 +489,7 @@ mod tests {
         let report = Report::of(Ok(Found::Newer(info)), &version("0.1.0-beta.1"));
         assert_eq!(
             serde_json::to_string(&report).unwrap(),
-            r#"{"status":"available","installed":"0.1.0-beta.1","version":"0.1.0-beta.2","notes":"https://github.com/makomo-oss/ZeroPass/releases/tag/v0.1.0-beta.2"}"#
+            r#"{"status":"available","installed":"0.1.0-beta.1","version":"0.1.0-beta.2","notes":"https://github.com/funame11/ZeroPass/releases/tag/v0.1.0-beta.2"}"#
         );
     }
 

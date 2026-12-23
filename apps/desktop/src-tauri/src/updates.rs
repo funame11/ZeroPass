@@ -195,11 +195,11 @@ mod tests {
     fn reads_what_zp_update_prints() {
         let cases = [
             (
-                r#"{"status":"available","installed":"0.1.0","version":"0.1.1","notes":"https://github.com/makomo-oss/ZeroPass/releases/tag/v0.1.1"}"#,
+                r#"{"status":"available","installed":"0.1.0","version":"0.1.1","notes":"https://github.com/funame11/ZeroPass/releases/tag/v0.1.1"}"#,
                 UpdateStatus::Available {
                     installed: "0.1.0".to_owned(),
                     version: "0.1.1".to_owned(),
-                    notes: "https://github.com/makomo-oss/ZeroPass/releases/tag/v0.1.1".to_owned(),
+                    notes: "https://github.com/funame11/ZeroPass/releases/tag/v0.1.1".to_owned(),
                 },
             ),
             (

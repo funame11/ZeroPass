@@ -119,7 +119,7 @@ describe("update checks", () => {
         status: "available",
         installed: "0.1.0",
         version: "0.1.1",
-        notes: "https://github.com/makomo-oss/ZeroPass/releases/tag/v0.1.1",
+        notes: "https://github.com/funame11/ZeroPass/releases/tag/v0.1.1",
       }),
     ).toBe("ZeroPass 0.1.1 is available (this is 0.1.0).");
     expect(updateWords({ status: "up-to-date", installed: "0.1.1" })).toBe("ZeroPass 0.1.1 is up to date.");

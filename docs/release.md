@@ -51,9 +51,9 @@ git push origin v0.1.0-beta.1
 2. 空のディレクトリに下書きのファイルを取ってきて、来歴を確かめる。
 
    ```powershell
-   gh release download v0.1.0-beta.1 --repo makomo-oss/ZeroPass --dir <空のディレクトリ>
-   gh attestation verify <空のディレクトリ>\ZeroPass-0.1.0-beta.1-windows-x64.zip --repo makomo-oss/ZeroPass
-   gh attestation verify <空のディレクトリ>\ZeroPass-0.1.0-beta.1-windows-x64-setup.exe --repo makomo-oss/ZeroPass
+   gh release download v0.1.0-beta.1 --repo funame11/ZeroPass --dir <空のディレクトリ>
+   gh attestation verify <空のディレクトリ>\ZeroPass-0.1.0-beta.1-windows-x64.zip --repo funame11/ZeroPass
+   gh attestation verify <空のディレクトリ>\ZeroPass-0.1.0-beta.1-windows-x64-setup.exe --repo funame11/ZeroPass
    ```
 
 3. （任意）タグのコミットを手元でビルドし、`scripts/compare-packages.ps1 -Reference <zip> -Candidate <手元のパッケージ>` で比べる。同じにならないときは、`buildinfo.txt` の道具の版を比べる。

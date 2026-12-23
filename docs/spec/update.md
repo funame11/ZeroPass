@@ -1,6 +1,6 @@
 # 配布と更新（Windows）
 
-- 版: 1.3（2026-12-11、所有者の鍵）
+- 版: 1.4（2026-12-23、リポジトリの持ち主の改名）
 - 関連: [ADR-0016](../adr/0016-setup-and-update-checks.md)、[ADR-0015](../adr/0015-releases-and-updates.md)、[ADR-0008](../adr/0008-windows-installation.md)、[脅威モデル](../threat-model.md) §5.11
 
 Windows 版をどう入れ、どう更新するか。セットアップの exe（`zp-setup`）、1 行のインストール、リリースに置く更新の情報（`update.json`）とその署名、更新を確かめるプログラム（`zp-update`）、デスクトップアプリでの知らせ方を定める。
@@ -85,15 +85,15 @@ ZeroPass-<版>-windows-x64-setup.exe --extract <ディレクトリ>
 ## 4. 1 行のインストール（`install-zeropass.ps1`）
 
 ```powershell
-irm https://github.com/makomo-oss/ZeroPass/releases/latest/download/install-zeropass.ps1 | iex
+irm https://github.com/funame11/ZeroPass/releases/latest/download/install-zeropass.ps1 | iex
 ```
 
 `scripts/package-windows.ps1` が、`packaging/windows/install-zeropass.ps1` の `{version}`、`{setup}`、`{sha256}` を埋めて作る（セットアップに署名したなら、署名した後の SHA-256）。埋めていない雛形は、何もせずにそう伝える。ASCII だけで書く（`irm` が文字コードをどう読んでも同じになる）。
 
 1. 64 ビットの Windows でなければ止まる。
-2. `https://github.com/makomo-oss/ZeroPass/releases/download/v{version}/{setup}` を、`%TEMP%` の新しいディレクトリに取ってくる。
+2. `https://github.com/funame11/ZeroPass/releases/download/v{version}/{setup}` を、`%TEMP%` の新しいディレクトリに取ってくる。
 3. SHA-256 を `{sha256}` と比べる。違えば止まる。
-4. `gh` があり、サインインしていて（`gh auth status`）、`gh attestation` を持つ版なら、`gh attestation verify <セットアップ> --repo makomo-oss/ZeroPass` で来歴を確かめる。確かめられなければ止まる。サインインしていない、古いなら、確かめないことを伝えて続ける。
+4. `gh` があり、サインインしていて（`gh auth status`）、`gh attestation` を持つ版なら、`gh attestation verify <セットアップ> --repo funame11/ZeroPass` で来歴を確かめる。確かめられなければ止まる。サインインしていない、古いなら、確かめないことを伝えて続ける。
 5. セットアップを `--quiet` で実行して待ち（UAC の確認は出る）、結果を伝える。失敗したなら、セットアップのログ（§3.2）があれば見せる。取ってきたファイルを消す。
 
 Windows PowerShell 5.1 でも動く（GitHub が求める TLS 1.2 を足す。外部のプログラムが標準エラーに書くことで止まらないようにする）。CI は、ダウンロードの代わりに手元のセットアップを渡して、この流れを実行する（`scripts/smoke-install-windows.ps1` の 5）。
@@ -141,8 +141,8 @@ UTF-8（BOM なし）の JSON で、16 KiB まで。
 
 ### 6.2 問い合わせる先
 
-- `https://github.com/makomo-oss/ZeroPass/releases/latest/download/update.json` と `…/update.json.minisig`
-- `https://github.com/makomo-oss/ZeroPass/releases/download/v<版>/<file>`（`install` だけ。`<版>` と `<file>` は署名を確かめた `update.json` から）
+- `https://github.com/funame11/ZeroPass/releases/latest/download/update.json` と `…/update.json.minisig`
+- `https://github.com/funame11/ZeroPass/releases/download/v<版>/<file>`（`install` だけ。`<版>` と `<file>` は署名を確かめた `update.json` から）
 
 WinHTTP を使う。HTTPS だけで、転送には従うが、HTTPS から HTTP へは従わない（GitHub はダウンロードを自分の保存先へ転送する）。プロキシは OS の設定（自動）。Cookie を使わず、資格情報を送らない。User-Agent は `ZeroPass-update/<入っている版>`。大きさの上限: `update.json` は 16 KiB、署名は 4 KiB、セットアップは `update.json` の `size`。時間の上限: 名前解決と接続は 15 秒、送信と受信はそれぞれ 30 秒。
 
@@ -173,7 +173,7 @@ WinHTTP を使う。HTTPS だけで、転送には従うが、HTTPS から HTTP 
 1 行の JSON。
 
 ```json
-{"status":"available","installed":"0.1.0","version":"0.1.1","notes":"https://github.com/makomo-oss/ZeroPass/releases/tag/v0.1.1"}
+{"status":"available","installed":"0.1.0","version":"0.1.1","notes":"https://github.com/funame11/ZeroPass/releases/tag/v0.1.1"}
 {"status":"up-to-date","installed":"0.1.1"}
 {"status":"unavailable","installed":"0.1.1","reason":"no-key"}
 {"status":"off"}
@@ -215,3 +215,4 @@ WinHTTP を使う。HTTPS だけで、転送には従うが、HTTPS から HTTP 
 | 1.1 | 2026-12-11 | P8-07 | セットアップと 1 行のインストールを作って決めたこと: `--extract`、知らない引数、すでに管理者の権限で動いているとき、`-NonInteractive`、パスの確かめ方（末尾、装置の名前、順序）、ビルドでの確かめ方と署名したときの比べ方、インストーラーに渡すモジュールの場所（§3）。1 行のインストールは `--quiet` で実行し、`gh` はサインインしているときだけ使う（§4） |
 | 1.2 | 2026-12-11 | P8-08 | `zp-update` とデスクトップアプリを作って決めたこと: `install` はインストーラーに終わらされること、セットアップに標準入出力を渡さないこと、言葉と終了コード（§6.4）。WinHTTP と硬化の確かめ方（§6.7）。鍵の作り方、`sign-update.ps1` の確かめ方、鍵を替えるとき（§7）。知らせの出し方、`install` の前にクリップボードを消すこと、設定の画面、`not-checked`（§8） |
 | 1.3 | 2026-12-11 | — | 所有者の鍵を作った。minisign 2 では `-G -E` で Ed25519 の鍵を作ること（§7） |
+| 1.4 | 2026-12-23 | — | GitHub のアカウントが `makomo-oss` から `funame11` に変わったので、取りに行く URL を改めた（§4・§6）。古い名前の URL は GitHub が転送するが、その名前を他人が取れば転送は止まるので、使わない |

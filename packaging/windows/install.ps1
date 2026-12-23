@@ -259,7 +259,7 @@ $values = @{
     InstallLocation = $Destination
     DisplayIcon     = (Join-Path $Destination 'zeropass.exe')
     UninstallString = $uninstall
-    URLInfoAbout    = 'https://github.com/makomo-oss/ZeroPass'
+    URLInfoAbout    = 'https://github.com/funame11/ZeroPass'
 }
 foreach ($name in $values.Keys) {
     Set-ItemProperty -Path $UninstallKey -Name $name -Value $values[$name]

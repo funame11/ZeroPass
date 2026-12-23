@@ -198,7 +198,7 @@ Assert ($updateInfo.format -eq 1 -and $updateInfo.version -eq $version -and $nam
 Assert ($named.size -eq (Get-Item -LiteralPath $setupFile).Length -and $named.sha256 -ceq (Get-FileHash -LiteralPath $setupFile -Algorithm SHA256).Hash.ToLowerInvariant()) 'with its size and SHA-256'
 $said = Invoke-Expression (Get-Content -LiteralPath $oneLine -Raw) 6>&1 | Out-String
 Write-Host $said
-Assert ($script:downloads.Count -eq 1 -and $script:downloads[0] -eq "https://github.com/makomo-oss/ZeroPass/releases/download/v$version/$packageName-setup.exe") 'the one-line installation downloads the setup of its release'
+Assert ($script:downloads.Count -eq 1 -and $script:downloads[0] -eq "https://github.com/funame11/ZeroPass/releases/download/v$version/$packageName-setup.exe") 'the one-line installation downloads the setup of its release'
 Assert ($said -match "ZeroPass $([regex]::Escape($version)) is installed") 'the setup installed ZeroPass'
 Assert (-not (Test-Path -LiteralPath (Join-Path $env:ProgramFiles 'ZeroPass Setup'))) 'the setup left nothing behind'
 Remove-Item -LiteralPath Function:Invoke-WebRequest

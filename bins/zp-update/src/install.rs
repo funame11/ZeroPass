@@ -45,7 +45,7 @@ fn fetch(info: &UpdateInfo, partial: &Path) -> Result<(), String> {
         .open(partial)
         .map_err(|e| format!("cannot create {}: {e}", partial.display()))?;
     let url = format!(
-        "/makomo-oss/ZeroPass/releases/download/v{}/{}",
+        "/funame11/ZeroPass/releases/download/v{}/{}",
         info.version, info.file
     );
     let status = http::get(&url, info.size, &mut |chunk| {

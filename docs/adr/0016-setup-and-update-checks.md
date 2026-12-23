@@ -31,7 +31,7 @@ ADR-0015 は、配布物を GitHub のリリースに置き、アプリは更新
 ### 2. 1 行のコマンド
 
 ```powershell
-irm https://github.com/makomo-oss/ZeroPass/releases/latest/download/install-zeropass.ps1 | iex
+irm https://github.com/funame11/ZeroPass/releases/latest/download/install-zeropass.ps1 | iex
 ```
 
 - リリースに `install-zeropass.ps1` を置く。同じリリースのセットアップを取ってきて、ワークフローが書き込んだ SHA-256 と比べ、`gh` があれば来歴の証明（ADR-0015 の 4）も確かめてから実行する。
