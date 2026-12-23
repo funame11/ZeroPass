@@ -1,7 +1,8 @@
 // The offer to save or update a login after the user signed in
 // (docs/spec/extension.md §8): a bar at the top of the page, in a closed
-// shadow root, answered only by the user's own clicks.
+// shadow root, answered only by the user's own clicks on what they could see.
 
+import { ClickGuard } from "./guard";
 import type { Proposal } from "./protocol";
 
 const STYLE = `
@@ -27,8 +28,11 @@ button.yes { border-color: #1d4ed8; background: #1d4ed8; color: #fff; font-weigh
 `;
 
 let shown: HTMLElement | null = null;
+let guard: ClickGuard | null = null;
 
 export function hideProposal(): void {
+  guard?.stop();
+  guard = null;
   shown?.remove();
   shown = null;
 }
@@ -65,8 +69,7 @@ export function showProposal(proposal: Proposal, onAnswer: (accept: boolean) => 
   no.textContent = "Not now";
   let answered = false;
   const answer = (accept: boolean) => (event: MouseEvent) => {
-    // Only the user's own click, not one the page made up.
-    if (!event.isTrusted || answered) return;
+    if (answered || !guard?.accepts(event)) return;
     answered = true;
     hideProposal();
     onAnswer(accept);
@@ -78,4 +81,5 @@ export function showProposal(proposal: Proposal, onAnswer: (accept: boolean) => 
   shadow.append(style, bar);
   document.documentElement.append(host);
   shown = host;
+  guard = new ClickGuard(host, bar);
 }

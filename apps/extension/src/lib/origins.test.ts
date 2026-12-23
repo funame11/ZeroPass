@@ -24,6 +24,13 @@ describe("origins", () => {
       origin: "https://a.test",
       top: "https://b.test",
     });
+    // The top frame needs no tab; an embedded one is nothing without it.
+    expect(originsOf({ url: "https://a.test/x", frameId: 0, tab: {} })).toEqual({
+      origin: "https://a.test",
+      top: "https://a.test",
+    });
+    expect(originsOf({ url: "https://a.test/x", frameId: 3, tab: {} })).toBeNull();
+    expect(originsOf({ url: "https://a.test/x" })).toBeNull();
     // An opaque origin (sandboxed frame) is never a page to fill.
     expect(originsOf({ origin: "null", url: "about:srcdoc" })).toBeNull();
     expect(originsOf({ url: "chrome-extension://abc/popup.html" })).toBeNull();

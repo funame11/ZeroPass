@@ -1,7 +1,10 @@
 // The dialog of a passkey request (docs/spec/extension.md §11): whether to
 // use ZeroPass or the browser, the wait for Windows Hello, the choice of an
 // account, what went wrong. In a closed shadow root, answered only by the
-// user's own clicks: the page can neither read it nor press it.
+// user's own clicks on what they could see: the page can neither read it nor
+// press it.
+
+import { ClickGuard } from "./guard";
 
 export interface PasskeyChoiceView {
   id: string;
@@ -73,6 +76,7 @@ function element<K extends keyof HTMLElementTagNameMap>(tag: K, className = "", 
 export class PasskeyDialog {
   private host: HTMLElement | null = null;
   private box: HTMLDivElement | null = null;
+  private guard: ClickGuard | null = null;
 
   constructor(private readonly handlers: DialogHandlers) {}
 
@@ -82,6 +86,8 @@ export class PasskeyDialog {
   }
 
   hide(): void {
+    this.guard?.stop();
+    this.guard = null;
     this.host?.remove();
     this.host = null;
     this.box = null;
@@ -93,7 +99,7 @@ export class PasskeyDialog {
     button.type = "button";
     button.dataset.action = name;
     button.addEventListener("click", (event) => {
-      if (!event.isTrusted || this.box === null || !button.isConnected) return;
+      if (this.box === null || !button.isConnected || !this.guard?.accepts(event)) return;
       event.stopPropagation();
       action();
     });
@@ -113,6 +119,7 @@ export class PasskeyDialog {
       document.documentElement.append(host);
       this.host = host;
       this.box = box;
+      this.guard = new ClickGuard(host, box);
     }
     const box = this.box;
     const head = element("div", "head");
@@ -161,5 +168,6 @@ export class PasskeyDialog {
     }
     parts.push(actions);
     box.replaceChildren(...parts);
+    this.guard?.redrawn();
   }
 }
