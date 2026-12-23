@@ -61,28 +61,43 @@ pub struct RelayEnd {
 #[derive(Default)]
 struct Relays {
     next_id: AtomicU64,
-    waiting: Mutex<HashMap<u64, Sender<request::Body>>>,
+    waiting: Mutex<HashMap<u64, Waiting>>,
+}
+
+/// A relay without its uplink yet.
+struct Waiting {
+    /// Who started it: nobody else may send into it.
+    owner: Peer,
+    uplink: Sender<request::Body>,
 }
 
 impl Relays {
-    fn waiting(&self) -> std::sync::MutexGuard<'_, HashMap<u64, Sender<request::Body>>> {
+    fn waiting(&self) -> std::sync::MutexGuard<'_, HashMap<u64, Waiting>> {
         self.waiting
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
     }
 
-    /// Registers a new relay and returns its name and where its uplink's
-    /// messages will arrive.
-    fn open(&self) -> (u64, Receiver<request::Body>) {
+    /// Registers a new relay of `owner` and returns its name and where its
+    /// uplink's messages will arrive.
+    fn open(&self, owner: &Peer) -> (u64, Receiver<request::Body>) {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed) + 1;
-        let (sender, receiver) = mpsc::channel();
-        self.waiting().insert(id, sender);
+        let (uplink, receiver) = mpsc::channel();
+        let owner = owner.clone();
+        self.waiting().insert(id, Waiting { owner, uplink });
         (id, receiver)
     }
 
     /// Hands the uplink of relay `id` its sender; each relay has one uplink.
-    fn attach(&self, id: u64) -> Option<Sender<request::Body>> {
-        self.waiting().remove(&id)
+    /// Only the process that started the relay gets it: what arrives there
+    /// answers for the user (a pairing) or for the key store, and the names
+    /// are easy to guess. For anyone else the relay does not exist.
+    fn attach(&self, id: u64, peer: &Peer) -> Option<Sender<request::Body>> {
+        let mut waiting = self.waiting();
+        if waiting.get(&id)?.owner != *peer {
+            return None;
+        }
+        waiting.remove(&id).map(|relay| relay.uplink)
     }
 
     /// Forgets a relay whose uplink never came.
@@ -288,7 +303,7 @@ fn run_relay<S: Read + Write, H: Handler + ?Sized>(
     request: request::Body,
     relays: &Relays,
 ) -> Result<response::Body, IpcError> {
-    let (id, incoming) = relays.open();
+    let (id, incoming) = relays.open(peer);
     let opened = Response {
         body: Some(response::Body::RelayOpened(RelayOpened { relay_id: id })),
     };
@@ -370,7 +385,7 @@ fn converse<S: Read + Write, H: Handler + ?Sized>(
                 response::Body::Error(Error::new(ErrorCode::BadRequest, "Hello was already sent"))
             }
             Some(request::Body::RelayAttach(attach)) => {
-                let Some(uplink) = relays.attach(attach.relay_id) else {
+                let Some(uplink) = relays.attach(attach.relay_id, peer) else {
                     write_frame(
                         stream,
                         &error(ErrorCode::BadRequest, "there is no such relay"),
@@ -422,6 +437,27 @@ mod tests {
 
     use super::*;
     use crate::proto::{Done, Hello, Role, Shutdown, Status, StatusReply};
+
+    #[test]
+    fn only_the_process_that_started_a_relay_may_attach_its_uplink() {
+        let who = |role, pid| Peer {
+            process: PeerProcess {
+                pid: Some(pid),
+                executable: None,
+            },
+            role,
+        };
+        let relays = Relays::default();
+        let (id, incoming) = relays.open(&who(Role::Ui, 1));
+        assert!(relays.attach(id, &who(Role::Sync, 1)).is_none());
+        assert!(relays.attach(id, &who(Role::Ui, 2)).is_none());
+        assert!(relays.attach(id + 1, &who(Role::Ui, 1)).is_none());
+        // Their attempts have not used it up.
+        let uplink = relays.attach(id, &who(Role::Ui, 1)).unwrap();
+        uplink.send(request::Body::Status(Status {})).unwrap();
+        assert!(incoming.recv().is_ok());
+        assert!(relays.attach(id, &who(Role::Ui, 1)).is_none());
+    }
 
     /// The client's requests as a byte stream, and what the server wrote back.
     struct Wire {

@@ -14,10 +14,16 @@ object Vault {
 
     fun file(context: Context) = File(context.filesDir, "vault.zpvault")
 
-    /** The client, connecting to the vault process on first use. */
+    /**
+     * The client, connecting to the vault process on first use, and again
+     * after that process died: the new one knows no vault until it is given
+     * the file and the key store anew. Do not keep the client; ask each time.
+     */
     @Synchronized
     fun client(context: Context): VaultClient {
-        client?.let { return it }
+        client?.let { if (binding?.lost == false) return it }
+        // What is left of a process that died, or of an attempt that failed.
+        close()
         val app = context.applicationContext
         val binding = VaultBinding(app).also { binding = it }
         return VaultClient.open(binding, file(app).path, KeystoreKeyStore(app)).also { client = it }

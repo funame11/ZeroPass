@@ -20,7 +20,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -98,7 +97,7 @@ fun AgentsScreen(model: VaultModel) {
 
 @Composable
 private fun WaitingRequest(model: VaultModel, request: AgentRequestInfo, leftMs: Long, hardware: Boolean) {
-    var password by rememberSaveable(request.id) { mutableStateOf("") }
+    var password by remember(request.id) { mutableStateOf("") }
     Card(Modifier.fillMaxWidth().testTag("agent-request")) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Sign-in request from an AI agent", style = MaterialTheme.typography.titleMedium)
