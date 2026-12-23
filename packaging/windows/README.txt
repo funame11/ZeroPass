@@ -6,7 +6,7 @@ on your devices and syncs between them over your local network or Bluetooth.
 
 Check the download first (https://cli.github.com gives the gh command):
 
-    gh attestation verify ZeroPass-<version>-windows-x64.zip --repo makomo-oss/ZeroPass
+    gh attestation verify ZeroPass-<version>-windows-x64.zip --repo funame11/ZeroPass
 
     (The release's setup, ZeroPass-<version>-windows-x64-setup.exe, holds
     these same files and runs install.ps1 for you.)
@@ -68,7 +68,7 @@ Update downloads its setup, checks it against the release's signed update
 information and runs it. Or run the new release's setup, or the new
 package's install.ps1, in the same way. Your vault is kept. A build that
 holds no key to check updates with says so: then watch
-https://github.com/makomo-oss/ZeroPass/releases for new versions.
+https://github.com/funame11/ZeroPass/releases for new versions.
 
 Uninstall: "Installed apps" > ZeroPass > Uninstall, or:
 
@@ -76,5 +76,5 @@ Uninstall: "Installed apps" > ZeroPass > Uninstall, or:
 
     Your vault is kept.
 
-More: https://github.com/makomo-oss/ZeroPass
+More: https://github.com/funame11/ZeroPass
 License: GNU General Public License, version 3 (see LICENSE).

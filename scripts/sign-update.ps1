@@ -52,7 +52,7 @@ param(
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
-$Repository = 'makomo-oss/ZeroPass'
+$Repository = 'funame11/ZeroPass'
 $root = Split-Path -Parent $PSScriptRoot
 
 function Invoke-Tool([string]$tool, [string[]]$arguments) {

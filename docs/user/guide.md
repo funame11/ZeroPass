@@ -23,11 +23,11 @@ There is no package for Linux or macOS.
 
 There are three ways, which install the same files for every user of the PC. Windows asks for administrator rights once. ZeroPass goes to `C:\Program Files\ZeroPass`, where only administrators can change it: ZeroPass trusts its own programs by that place. The installer also adds ZeroPass to the Start menu and the `PATH`, starts it at logon for each user who has a vault, lets the sync daemon accept connections from your local subnet through Windows Firewall, and registers the uninstaller under "Installed apps".
 
-- **The setup**: download `ZeroPass-<version>-windows-x64-setup.exe` from the [latest release](https://github.com/makomo-oss/ZeroPass/releases/latest) and run it. When it is done, it offers to open ZeroPass.
+- **The setup**: download `ZeroPass-<version>-windows-x64-setup.exe` from the [latest release](https://github.com/funame11/ZeroPass/releases/latest) and run it. When it is done, it offers to open ZeroPass.
 - **One line**: in PowerShell (not as administrator), run
 
   ```powershell
-  irm https://github.com/makomo-oss/ZeroPass/releases/latest/download/install-zeropass.ps1 | iex
+  irm https://github.com/funame11/ZeroPass/releases/latest/download/install-zeropass.ps1 | iex
   ```
 
   It downloads the setup of the latest release, checks that it is the file the release names (its SHA-256) and, if the [GitHub CLI](https://cli.github.com) is installed and signed in, that this repository built it, then runs it.
@@ -40,7 +40,7 @@ There are three ways, which install the same files for every user of the PC. Win
 To check a file before you run it, with the GitHub CLI:
 
 ```powershell
-gh attestation verify ZeroPass-<version>-windows-x64-setup.exe --repo makomo-oss/ZeroPass
+gh attestation verify ZeroPass-<version>-windows-x64-setup.exe --repo funame11/ZeroPass
 ```
 
 It shows the workflow run and the commit that built the file, and fails if the file was not built there. (Comparing `Get-FileHash` with the release's `SHA256SUMS` only shows that the download is complete, not where it came from.)
@@ -128,7 +128,7 @@ On Windows, ZeroPass checks for updates when it opens, at most once in 20 hours.
 
 In **Settings > Updates** you can turn the check off, or check now. To check, ZeroPass asks GitHub for the update information of its latest release: GitHub sees your computer's address and the version installed, nothing about your vault. ZeroPass offers only a newer release, and only one whose update information the owner signed. A check that fails (offline, say) shows nothing; **Check now** says why. In a terminal: `zp-update check`, `zp-update install`, `zp-update settings --automatic off`.
 
-If **Check now** says that this build holds no key to check updates with, it cannot tell you of new versions: watch the [releases](https://github.com/makomo-oss/ZeroPass/releases) (on GitHub: **Watch > Custom > Releases**, or the feed `https://github.com/makomo-oss/ZeroPass/releases.atom`). Security fixes are announced there and in the repository's security advisories.
+If **Check now** says that this build holds no key to check updates with, it cannot tell you of new versions: watch the [releases](https://github.com/funame11/ZeroPass/releases) (on GitHub: **Watch > Custom > Releases**, or the feed `https://github.com/funame11/ZeroPass/releases.atom`). Security fixes are announced there and in the repository's security advisories.
 
 You can always update by installing the new release in any of the ways above: run its setup, run the one line again, or run the new zip's `install.ps1`. Your vault is kept; a running ZeroPass is ended first and locks.
 
@@ -154,4 +154,4 @@ Your vault is kept in `%LOCALAPPDATA%\ZeroPass\Vault`. To remove it too, delete 
 | One-time codes do not match the site | Check this device's clock: the codes depend on it. |
 | A computer cannot open one-time codes or passkeys any more | Windows Hello was reset: see [Backup and recovery](recovery.md#windows-hello-was-reset-or-your-phones-screen-lock-was-removed). |
 
-To report a problem, open an issue on [GitHub](https://github.com/makomo-oss/ZeroPass/issues). Never attach your vault file, an export or a recovery key, and do not report security problems there: see [SECURITY.md](../../SECURITY.md).
+To report a problem, open an issue on [GitHub](https://github.com/funame11/ZeroPass/issues). Never attach your vault file, an export or a recovery key, and do not report security problems there: see [SECURITY.md](../../SECURITY.md).

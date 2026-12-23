@@ -64,7 +64,7 @@ Linux はパッケージを作らない（ソースからビルドする。対�
 ### 4. 配布物の確かめ方: SHA-256、来歴の証明、コード署名
 
 1. **SHA-256**: `SHA256SUMS` と照らし合わせる。ダウンロードの破損は分かるが、改ざんは防がない（同じページにあるため）。
-2. **来歴の証明（artifact attestation）**: リリースのワークフローは、すべてのファイルに、このリポジトリのどのワークフローがどのコミットからビルドしたかの証明（SLSA の build provenance）を付ける。署名は Sigstore の短命の証明書で行い、ZeroPass は長く使う鍵を持たない。利用者は `gh attestation verify <ファイル> --repo makomo-oss/ZeroPass` で確かめる。GitHub と Sigstore の公開の透明性ログを使い、ZeroPass のサーバーは要らない。
+2. **来歴の証明（artifact attestation）**: リリースのワークフローは、すべてのファイルに、このリポジトリのどのワークフローがどのコミットからビルドしたかの証明（SLSA の build provenance）を付ける。署名は Sigstore の短命の証明書で行い、ZeroPass は長く使う鍵を持たない。利用者は `gh attestation verify <ファイル> --repo funame11/ZeroPass` で確かめる。GitHub と Sigstore の公開の透明性ログを使い、ZeroPass のサーバーは要らない。
 3. **コード署名（Authenticode）**: すべての `.exe` と `.ps1` に署名し、RFC 3161 の時刻印を付ける。`install.ps1` は、すべてが同じ証明書で有効に署名されていることを確かめる（`-RequireSignature` を付ければ、そうでないときに拒否する）。Windows の SmartScreen と PowerShell の実行ポリシーも、この署名を見る。
 
 来歴の証明は「どこで、何からビルドしたか」を、コード署名は「誰が出したか」を示す。どちらも、ソースに悪意がないことは示さない。それを確かめる手段は、ソースを読めることと、同じものをビルドできること（上の 3）である。

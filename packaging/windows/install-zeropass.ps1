@@ -1,7 +1,7 @@
 # ZeroPass {version} for Windows: downloads the setup of this release, checks
 # it and runs it (docs/spec/update.md, section 4). In PowerShell:
 #
-#   irm https://github.com/makomo-oss/ZeroPass/releases/latest/download/install-zeropass.ps1 | iex
+#   irm https://github.com/funame11/ZeroPass/releases/latest/download/install-zeropass.ps1 | iex
 #
 # This file is the template: scripts\package-windows.ps1 writes the version,
 # the setup's name and its SHA-256 into the copy that a release carries.
@@ -14,7 +14,7 @@
     $version = '{version}'
     $setup = '{setup}'
     $sha256 = '{sha256}'
-    $repository = 'makomo-oss/ZeroPass'
+    $repository = 'funame11/ZeroPass'
 
     # Runs a program without showing what it prints; its exit code.
     function Get-ExitCode([string]$program, [string[]]$arguments) {

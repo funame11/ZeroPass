@@ -9,7 +9,7 @@ version = "0.0.0"
 edition = "2024"
 rust-version = "1.99"
 publish = false
-repository = "https://github.com/makomo-oss/ZeroPass"
+repository = "https://github.com/funame11/ZeroPass"
 license = "GPL-3.0-only"
 
 [workspace.lints.rust]

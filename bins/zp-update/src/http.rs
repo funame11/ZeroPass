@@ -230,17 +230,17 @@ mod tests {
         // The update information of the latest release: an answer either
         // way, 404 while no release is published.
         let (status, _) = fetch(
-            "/makomo-oss/ZeroPass/releases/latest/download/update.json",
+            "/funame11/ZeroPass/releases/latest/download/update.json",
             16 * 1024,
         )
         .unwrap();
         assert!(status == 200 || status == 404, "{status}");
         // A redirect to another host (the picture of the project's owner).
-        let (status, body) = fetch("/makomo-oss.png", 1 << 20).unwrap();
+        let (status, body) = fetch("/funame11.png", 1 << 20).unwrap();
         assert_eq!(status, 200);
         assert!(body.starts_with(b"\x89PNG"), "not a picture");
         // More than the limit.
-        let error = fetch("/makomo-oss.png", 16).unwrap_err();
+        let error = fetch("/funame11.png", 16).unwrap_err();
         assert!(error.contains("more than the 16 bytes"), "{error}");
     }
 }

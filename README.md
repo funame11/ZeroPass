@@ -9,10 +9,10 @@ How to use ZeroPass, back it up and recover it, and how it protects your vault: 
 
 ## Installing on Windows
 
-**[Download the latest release](https://github.com/makomo-oss/ZeroPass/releases/latest)** (Windows 11 on x64; the first beta is still to come) and run `ZeroPass-<version>-windows-x64-setup.exe`. Or, in PowerShell:
+**[Download the latest release](https://github.com/funame11/ZeroPass/releases/latest)** (Windows 11 on x64; the first beta is still to come) and run `ZeroPass-<version>-windows-x64-setup.exe`. Or, in PowerShell:
 
 ```powershell
-irm https://github.com/makomo-oss/ZeroPass/releases/latest/download/install-zeropass.ps1 | iex
+irm https://github.com/funame11/ZeroPass/releases/latest/download/install-zeropass.ps1 | iex
 ```
 
 which downloads the setup of the latest release, checks that it is the file the release names (and, with the [GitHub CLI](https://cli.github.com) signed in, that this repository built it) and runs it. Either way, Windows asks once for administrator rights: ZeroPass goes to `C:\Program Files\ZeroPass` for every user of the PC and starts at logon for users who have a vault. Then open ZeroPass from the Start menu to create your vault, which is kept in `%LOCALAPPDATA%\ZeroPass\Vault`. The release's zip holds the same files, with the `install.ps1` that the setup runs. Why it is installed this way: [ADR-0008](docs/adr/0008-windows-installation.md), [ADR-0016](docs/adr/0016-setup-and-update-checks.md). Step by step: the [user guide](docs/user/guide.md#install-on-windows).
@@ -30,7 +30,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\package-windows.ps
 
 ## Releases and updates
 
-Releases go to this repository's [Releases](https://github.com/makomo-oss/ZeroPass/releases) page; ZeroPass runs no server. On Windows, ZeroPass checks for a newer release when it opens, at most once in 20 hours (**Settings > Updates** turns this off, or checks now). A separate program that never opens your vault, `zp-update`, reads the update information of the latest release, and ZeroPass offers the new version only if the project's owner signed that information with the key below. **Update** downloads the release's setup, checks it against the signed information and runs it; your vault is kept. You can also update by running the new release's setup, or the line above, again. How it works: [docs/spec/update.md](docs/spec/update.md).
+Releases go to this repository's [Releases](https://github.com/funame11/ZeroPass/releases) page; ZeroPass runs no server. On Windows, ZeroPass checks for a newer release when it opens, at most once in 20 hours (**Settings > Updates** turns this off, or checks now). A separate program that never opens your vault, `zp-update`, reads the update information of the latest release, and ZeroPass offers the new version only if the project's owner signed that information with the key below. **Update** downloads the release's setup, checks it against the signed information and runs it; your vault is kept. You can also update by running the new release's setup, or the line above, again. How it works: [docs/spec/update.md](docs/spec/update.md).
 
 The update information is signed with this [minisign](https://jedisct1.github.io/minisign/) public key (Ed25519, key ID `6986E5707040B376`):
 
@@ -40,7 +40,7 @@ RWR2s0BwcOWGab2Q/MgJlrvdRTsyGVu5uQiMi5R9rv0ztLVsi63Rq2t+
 
 To check a release's update information yourself, download `update.json` and `update.json.minisig` from it and run `minisign -Vm update.json -P RWR2s0BwcOWGab2Q/MgJlrvdRTsyGVu5uQiMi5R9rv0ztLVsi63Rq2t+`.
 
-Every file of a release can be checked. `gh attestation verify <file> --repo makomo-oss/ZeroPass` shows the workflow run and the commit that built it. The build is reproducible: build the same commit with `scripts\package-windows.ps1` and compare the two packages with `scripts\compare-packages.ps1` (the release's `buildinfo.txt` names the tools it was built with). Why it works this way: [ADR-0015](docs/adr/0015-releases-and-updates.md).
+Every file of a release can be checked. `gh attestation verify <file> --repo funame11/ZeroPass` shows the workflow run and the commit that built it. The build is reproducible: build the same commit with `scripts\package-windows.ps1` and compare the two packages with `scripts\compare-packages.ps1` (the release's `buildinfo.txt` names the tools it was built with). Why it works this way: [ADR-0015](docs/adr/0015-releases-and-updates.md).
 
 ## Letting an AI agent sign in for you (MCP)
 
