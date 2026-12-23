@@ -152,6 +152,9 @@ export async function launchBrowser(dir, vault, extra = []) {
   return context;
 }
 
+/** Longer than src/lib/guard.ts lets a box settle. */
+const SETTLE_MS = 700;
+
 /** Whether the suggestion list is showing in `frame`. */
 export function suggestionsShown(frame) {
   return frame.evaluate(() => document.querySelector("zeropass-suggestions") !== null);
@@ -163,11 +166,11 @@ export function suggestionsShown(frame) {
  * flat attribute list). The page cannot reach into a closed shadow root;
  * the DevTools protocol can, to find where it is drawn. Returns whether
  * there was one (in the page's own document; not in out-of-process frames).
+ * It waits first, as a user does: a box takes no click right after it appears.
  */
 export async function clickClosed(page, hostTag, matches) {
   const cdp = await page.context().newCDPSession(page);
   try {
-    const { root } = await cdp.send("DOM.getDocument", { depth: -1, pierce: true });
     const search = (node, test) => {
       if (test(node)) return node;
       for (const child of [...(node.children ?? []), ...(node.shadowRoots ?? []), ...(node.contentDocument ? [node.contentDocument] : [])]) {
@@ -176,10 +179,17 @@ export async function clickClosed(page, hostTag, matches) {
       }
       return null;
     };
-    const host = search(root, (node) => node.nodeName === hostTag.toUpperCase());
-    if (!host) return false;
-    const target = search({ children: host.shadowRoots ?? [] }, (node) => node.nodeId !== undefined && matches(node));
-    if (!target) return false;
+    const find = async () => {
+      const { root } = await cdp.send("DOM.getDocument", { depth: -1, pierce: true });
+      const host = search(root, (node) => node.nodeName === hostTag.toUpperCase());
+      return host && search({ children: host.shadowRoots ?? [] }, (node) => node.nodeId !== undefined && matches(node));
+    };
+    const seen = await find();
+    if (!seen) return false;
+    await new Promise((done) => setTimeout(done, SETTLE_MS));
+    const target = await find();
+    // Drawn anew in the meantime: the wait starts again.
+    if (target?.backendNodeId !== seen.backendNodeId) return false;
     const { model } = await cdp.send("DOM.getBoxModel", { nodeId: target.nodeId });
     const [x1, y1, , , x3, y3] = model.content;
     await page.mouse.click((x1 + x3) / 2, (y1 + y3) / 2);

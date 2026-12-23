@@ -7,7 +7,9 @@ export interface Sender {
   origin?: string;
   /** The URL of the sending frame. */
   url?: string;
-  /** The tab: its URL is the top frame's. */
+  /** Which frame of the tab: 0 is the top one. */
+  frameId?: number;
+  /** The tab: its URL is the top frame's, where the browser gives it. */
   tab?: { url?: string; id?: number };
 }
 
@@ -25,14 +27,17 @@ export function webOrigin(url: string | undefined): string | null {
 
 /**
  * The frame's origin and the top frame's origin of a message, or `null` if
- * the frame is not a web page.
+ * the frame is not a web page, or if it is not the top frame and the browser
+ * does not say what is.
  */
 export function originsOf(sender: Sender): { origin: string; top: string } | null {
   const origin =
     sender.origin && sender.origin !== "null" ? webOrigin(sender.origin) : webOrigin(sender.url);
   if (origin === null) return null;
-  // Without the tab's URL, the frame is taken as the top: the daemon then
-  // compares the frame with itself.
-  const top = webOrigin(sender.tab?.url) ?? origin;
-  return { origin, top };
+  if (sender.frameId === 0) return { origin, top: origin };
+  // Firefox leaves the tab's URL out for an extension without the `tabs`
+  // permission. A frame must not pass for the top one then: the daemon would
+  // compare it with itself, and a site could be embedded in any other.
+  const top = webOrigin(sender.tab?.url);
+  return top === null ? null : { origin, top };
 }

@@ -1,7 +1,9 @@
 // The list of matching logins under a field (docs/spec/extension.md §7). It
 // lives in a closed shadow root, apart from the page: the page can neither
-// read it nor press it (a click it fakes is not `isTrusted`).
+// read it nor press it, and a click of the user counts only if they could see
+// the list (guard.ts).
 
+import { ClickGuard } from "./guard";
 import type { Login, PageState } from "./protocol";
 
 export interface SuggestionHandlers {
@@ -43,6 +45,7 @@ export class Suggestions {
   private host: HTMLElement | null = null;
   private box: HTMLDivElement | null = null;
   private anchor: HTMLElement | null = null;
+  private guard: ClickGuard | null = null;
   private readonly reposition = () => this.place();
 
   constructor(private readonly handlers: SuggestionHandlers) {}
@@ -97,8 +100,7 @@ export class Suggestions {
         // Keep the focus in the field while the list is pressed.
         item.addEventListener("mousedown", (event) => event.preventDefault());
         item.addEventListener("click", (event) => {
-          // Only the user's own click: not one the page made up.
-          if (!event.isTrusted) return;
+          if (!this.guard?.accepts(event)) return;
           this.hide();
           this.handlers.onPick(login);
         });
@@ -115,7 +117,7 @@ export class Suggestions {
         open.textContent = "Open ZeroPass";
         open.addEventListener("mousedown", (event) => event.preventDefault());
         open.addEventListener("click", (event) => {
-          if (!event.isTrusted) return;
+          if (!this.guard?.accepts(event)) return;
           this.hide();
           this.handlers.onOpenApp();
         });
@@ -129,11 +131,14 @@ export class Suggestions {
     this.box = box;
     this.anchor = anchor;
     this.place();
+    this.guard = new ClickGuard(host, box);
     window.addEventListener("scroll", this.reposition, true);
     window.addEventListener("resize", this.reposition);
   }
 
   hide(): void {
+    this.guard?.stop();
+    this.guard = null;
     this.host?.remove();
     this.host = null;
     this.box = null;
