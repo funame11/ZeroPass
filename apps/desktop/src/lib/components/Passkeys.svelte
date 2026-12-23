@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { api, errorMessage, isCommandError, items, type DomainState, type Summary } from "../api";
+  import { api, errorMessage, isCommandError, items, newerNotice, type DomainState, type Summary } from "../api";
   import { byTitle } from "../search";
   import ConfirmButton from "./ConfirmButton.svelte";
   import MissingDomain from "./MissingDomain.svelte";
@@ -18,6 +18,7 @@
   let passkeys: Summary[] = $state([]);
   /** Passkeys made with keys that have not reached this device (ADR-0011). */
   let unreadable = $state(0);
+  let newer = $state(0);
   let busy = $state(false);
   let error = $state("");
 
@@ -54,6 +55,7 @@
     try {
       const listing = await items.listing("passkey");
       unreadable = listing.unreadable;
+      newer = listing.newer;
       passkeys = listing.items.sort(byTitle);
     } catch (caught) {
       passkeys = [];
@@ -110,6 +112,9 @@
       </button>
     </div>
   {:else}
+    {#if newer > 0}
+      <p class="notice warn">{newerNotice(newer)}</p>
+    {/if}
     {#if unreadable > 0}
       <div class="notice warn unreadable">
         <p>

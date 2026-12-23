@@ -7,6 +7,7 @@
     errorMessage,
     isCommandError,
     items,
+    newerNotice,
     type AppInfo,
     type Details,
     type Status,
@@ -41,6 +42,7 @@
   type Section = "logins" | "notes" | "codes" | "passkeys" | "generator" | "agents" | "devices" | "settings";
   let section = $state<Section>("logins");
   let all: Summary[] = $state([]);
+  let newer = $state(0);
   let query = $state("");
   let selected: string | null = $state(null);
   let details: Details | null = $state(null);
@@ -69,7 +71,9 @@
 
   async function load() {
     try {
-      all = await items.list("password");
+      const listing = await items.listing("password");
+      all = listing.items;
+      newer = listing.newer;
       error = "";
     } catch (caught) {
       handle(caught);
@@ -243,6 +247,8 @@
     {/if}
     {#if error}
       <p class="notice error" role="alert">{error}</p>
+    {:else if newer > 0 && listed}
+      <p class="notice warn">{newerNotice(newer)}</p>
     {/if}
 
     {#if section === "codes"}

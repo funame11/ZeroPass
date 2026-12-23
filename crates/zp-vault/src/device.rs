@@ -4,17 +4,17 @@
 //! * The device **signing key** is stored wrapped under the vault key of each
 //!   domain, so writing in a domain needs only that domain to be unlocked, and a
 //!   locked vault cannot sign anything.
-//! * The **channel key** is stored unwrapped (PoC; Phase 3 moves it to OS-protected
-//!   storage): the sync channel must work while the vault is locked.
+//! * The **channel key** is stored unwrapped: the sync channel must work while the
+//!   vault is locked.
 //! * The **registry** is stored in the clear and exchanged during sync.
 
 use rusqlite::{Connection, OptionalExtension, params};
 use zeroize::Zeroizing;
 use zp_crypto::{ChannelKey, DeviceId, DeviceSigningKey, Domain, DomainId, SignPublicKey};
-use zp_sync::{DeviceRecord, MAX_DEVICE_NAME_LEN, Registry, Revocation, VersionVector};
+use zp_sync::{DeviceRecord, KeyUpdate, MAX_DEVICE_NAME_LEN, Registry, Revocation, VersionVector};
 
-use crate::items::{COLUMNS, read_row, sign_row};
-use crate::keys::KeySource;
+use crate::items::{COLUMNS, ItemRow, Opened, read_row, sign_row};
+use crate::keys::{KeySource, insert_key_update};
 use crate::store::{get_meta, set_meta};
 use crate::{Store, VaultError};
 
@@ -168,18 +168,27 @@ impl Store {
         Ok(record)
     }
 
-    /// Revokes a device on behalf of this one. Needs an unlocked domain to reach
-    /// this device's signing key.
-    pub fn revoke_device<D: Domain>(
+    /// Revokes a device on behalf of this one, together with the key updates
+    /// that keep it from reading what is written from now on: all of it is
+    /// stored, or nothing. A revocation without them would look complete while
+    /// the revoked device still held the current keys. Needs an unlocked domain
+    /// to reach this device's signing key.
+    pub(crate) fn revoke_device<D: Domain>(
         &mut self,
         key: &impl KeySource<D>,
         device_id: DeviceId,
+        updates: &[KeyUpdate],
     ) -> Result<Revocation, VaultError> {
         let signer = self.signer(key)?;
         let revocation = Revocation::sign(&self.vault_id(), device_id, self.device_id(), &signer);
         let mut registry = self.registry()?;
         registry.accept_revocation(revocation.clone())?;
-        put_revocation(&self.conn, &revocation)?;
+        let tx = self.conn.transaction()?;
+        put_revocation(&tx, &revocation)?;
+        for update in updates {
+            insert_key_update(&tx, update)?;
+        }
+        tx.commit()?;
         Ok(revocation)
     }
 
@@ -362,41 +371,96 @@ impl Store {
         Ok(vector)
     }
 
+    /// Signs the deletions this device recorded before ops were signed (vault
+    /// files created by an earlier format). Only for the moment the device gets
+    /// its identity, which no such file has: nothing in a deletion shows who
+    /// recorded it, so one that turns up without a signature later was put into
+    /// the file by someone else, and must not go out under this device's name.
+    pub(crate) fn sign_unsigned_tombstones(
+        &mut self,
+        signer: &DeviceSigningKey,
+    ) -> Result<usize, VaultError> {
+        let rows = self.unsigned_rows(None)?;
+        self.sign_rows(
+            rows.into_iter()
+                .filter(|(_, row)| row.payload.is_none())
+                .collect(),
+            signer,
+        )
+    }
+
+    /// The versions this device wrote that have no signature, of one domain or
+    /// of all, and the table each is in.
+    fn unsigned_rows(
+        &self,
+        domain: Option<DomainId>,
+    ) -> Result<Vec<(&'static str, ItemRow)>, VaultError> {
+        let mut unsigned = Vec::new();
+        for table in ["items", "item_history"] {
+            let rows: Vec<_> = self
+                .conn
+                .prepare(&format!(
+                    "SELECT {COLUMNS} FROM {table}
+                     WHERE signature IS NULL AND device_id = ?1 AND (?2 IS NULL OR domain = ?2)"
+                ))?
+                .query_map(
+                    params![self.device_id().as_bytes(), domain.map(DomainId::as_u8)],
+                    read_row,
+                )?
+                .collect::<Result<_, _>>()?;
+            for row in rows {
+                unsigned.push((table, row?));
+            }
+        }
+        Ok(unsigned)
+    }
+
+    /// Signs these rows as this device. Returns how many there were.
+    fn sign_rows(
+        &mut self,
+        rows: Vec<(&'static str, ItemRow)>,
+        signer: &DeviceSigningKey,
+    ) -> Result<usize, VaultError> {
+        let (vault_id, device_id) = (self.vault_id(), self.device_id());
+        let signed = rows.len();
+        let tx = self.conn.transaction()?;
+        for (table, mut row) in rows {
+            sign_row(&mut row, &vault_id, signer);
+            tx.execute(
+                &format!("UPDATE {table} SET signature = ?1 WHERE device_id = ?2 AND seq = ?3"),
+                params![
+                    row.signature.as_ref().map(|signature| signature.as_slice()),
+                    device_id.as_bytes(),
+                    i64::try_from(row.seq).map_err(|_| VaultError::Corrupt("sequence overflow"))?,
+                ],
+            )?;
+        }
+        tx.commit()?;
+        Ok(signed)
+    }
+
     /// Signs the versions this device wrote in domain `D` before ops were signed
     /// (vault files created by an earlier format). Returns how many were signed.
+    ///
+    /// Only versions that the keys of the domain open, which shows that the
+    /// vault wrote them. A deletion has nothing to open and stays unsigned (see
+    /// [`Self::sign_unsigned_tombstones`]).
     pub(crate) fn sign_unsigned<D: Domain>(
         &mut self,
         key: &impl KeySource<D>,
     ) -> Result<usize, VaultError> {
-        let signer = self.signer(key)?;
-        let (vault_id, device_id) = (self.vault_id(), self.device_id());
-        let tx = self.conn.transaction()?;
-        let mut signed = 0;
-        for table in ["items", "item_history"] {
-            let rows: Vec<_> = tx
-                .prepare(&format!(
-                    "SELECT {COLUMNS} FROM {table}
-                     WHERE signature IS NULL AND device_id = ?1 AND domain = ?2"
-                ))?
-                .query_map(params![device_id.as_bytes(), D::ID.as_u8()], read_row)?
-                .collect::<Result<_, _>>()?;
-            for row in rows {
-                let mut row = row?;
-                sign_row(&mut row, &vault_id, &signer);
-                tx.execute(
-                    &format!("UPDATE {table} SET signature = ?1 WHERE device_id = ?2 AND seq = ?3"),
-                    params![
-                        row.signature.as_ref().map(|signature| signature.as_slice()),
-                        device_id.as_bytes(),
-                        i64::try_from(row.seq)
-                            .map_err(|_| VaultError::Corrupt("sequence overflow"))?,
-                    ],
-                )?;
-                signed += 1;
-            }
+        let mut rows = self.unsigned_rows(Some(D::ID))?;
+        rows.retain(|(_, row)| {
+            matches!(
+                self.open_version_if_held(key, row),
+                Ok(Opened::Content(Some(_)) | Opened::UnknownKind)
+            )
+        });
+        if rows.is_empty() {
+            return Ok(0);
         }
-        tx.commit()?;
-        Ok(signed)
+        let signer = self.signer(key)?;
+        self.sign_rows(rows, &signer)
     }
 
     /// Replaces this device's identity after the vault file was restored from a

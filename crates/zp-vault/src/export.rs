@@ -24,7 +24,9 @@ use zp_crypto::{
     Totp,
 };
 
+use crate::items::NewItems;
 use crate::model::{Content, Login, PasskeyCredential, SecureNote, TotpEntry};
+use crate::vault::Keys;
 use crate::{MIN_MASTER_PASSWORD_CHARS, Vault, VaultError};
 
 /// The first bytes of an export file.
@@ -137,11 +139,16 @@ impl Vault {
         }
         // An export missing what this device cannot open would pass for a
         // complete copy.
-        let (readable, unreadable) = self.list_readable::<D>()?;
-        if unreadable > 0 {
+        let (readable, left_out) = self.list_readable::<D>()?;
+        if left_out.no_key > 0 {
             return Err(VaultError::KeysMissing {
                 domain: D::ID,
-                items: unreadable,
+                items: left_out.no_key,
+            });
+        }
+        if left_out.unknown_kind > 0 {
+            return Err(VaultError::UnknownItemKinds {
+                items: left_out.unknown_kind,
             });
         }
         for (id, content) in readable {
@@ -211,7 +218,8 @@ impl Vault {
         Ok((file, summary))
     }
 
-    /// Adds the items of an encrypted export to this vault, as new items.
+    /// Adds the items of an encrypted export to this vault, as new items: all
+    /// of them, or none if anything fails, so that trying again adds no copies.
     /// Every domain the file holds items of must be unlocked. TOTP entries
     /// stay tied to the logins they were tied to.
     pub fn import_encrypted(
@@ -268,33 +276,74 @@ impl Vault {
             }
         }
 
+        // An item whose content is of a kind this version does not know.
+        let known = |item: &ExportedItem| {
+            item.login.is_some()
+                || item.note.is_some()
+                || item.totp.is_some()
+                || item.passkey.is_some()
+        };
+        let unknown = archive.items.iter().filter(|item| !known(item)).count();
+        if unknown > 0 {
+            return Err(VaultError::UnknownItemKinds { items: unknown }.into());
+        }
+
         let mut summary = ExportSummary::default();
         let mut new_ids: HashMap<Vec<u8>, ItemId> = HashMap::new();
-        let mut later = Vec::new();
+        let (mut passwords, mut codes, mut passkeys) = (Vec::new(), Vec::new(), Vec::new());
         for item in archive.items {
+            let id = ItemId::generate()?;
             if let Some(login) = item.login {
-                new_ids.insert(item.item_id, self.insert(login)?);
+                new_ids.insert(item.item_id, id);
+                passwords.push((id, Content::Login(login)));
                 summary.logins += 1;
             } else if let Some(note) = item.note {
-                new_ids.insert(item.item_id, self.insert(note)?);
+                new_ids.insert(item.item_id, id);
+                passwords.push((id, Content::SecureNote(note)));
                 summary.notes += 1;
-            } else {
-                later.push(item);
+            } else if let Some(entry) = item.totp {
+                codes.push((id, entry));
+                summary.totp += 1;
+            } else if let Some(passkey) = item.passkey {
+                passkeys.push((id, Content::Passkey(passkey)));
+                summary.passkeys += 1;
             }
         }
-        for item in later {
-            if let Some(mut entry) = item.totp {
+        let codes: Vec<_> = codes
+            .into_iter()
+            .map(|(id, mut entry)| {
                 entry.login_item_id = new_ids
                     .get(&entry.login_item_id)
                     .map(|id| id.as_bytes().to_vec())
                     .unwrap_or_default();
-                self.insert(entry)?;
-                summary.totp += 1;
-            } else if let Some(passkey) = item.passkey {
-                self.insert(passkey)?;
-                summary.passkeys += 1;
-            }
+                (id, Content::Totp(entry))
+            })
+            .collect();
+
+        // Take in key updates that have arrived, and record the use.
+        if !passwords.is_empty() {
+            Self::key::<Password>(&mut self.keys, &self.store, &self.auto_lock)?;
         }
+        if !codes.is_empty() {
+            Self::key::<Totp>(&mut self.keys, &self.store, &self.auto_lock)?;
+        }
+        if !passkeys.is_empty() {
+            Self::key::<Passkey>(&mut self.keys, &self.store, &self.auto_lock)?;
+        }
+        fn batch<D: Domain>(
+            keys: &Keys,
+            items: Vec<(ItemId, Content)>,
+        ) -> Result<Option<NewItems<'_, D>>, VaultError> {
+            if items.is_empty() {
+                return Ok(None);
+            }
+            Ok(Some((keys.held()?, items)))
+        }
+        self.store.insert_across_domains(
+            batch(&self.keys, passwords)?,
+            batch(&self.keys, codes)?,
+            batch(&self.keys, passkeys)?,
+        )?;
         Ok(summary)
     }
 }

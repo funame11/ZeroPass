@@ -23,7 +23,7 @@ mod vault;
 pub use clock::Clock;
 pub use device::default_device_name;
 pub use error::VaultError;
-pub use items::HistoryEntry;
+pub use items::{HistoryEntry, LeftOut, MAX_ITEM_LEN};
 pub use join::{GrantedKey, JoinIdentity, VaultGrant};
 pub use keys::{KeyRing, KeySource};
 pub use schema::SCHEMA_VERSION;

@@ -435,7 +435,7 @@ fn forged_out_of_order_and_conflicting_ops_are_refused_atomically() {
 }
 
 #[test]
-fn an_op_from_the_far_future_is_refused() {
+fn an_op_from_the_far_future_is_taken_in_without_moving_the_clock() {
     let dir = tempfile::tempdir().unwrap();
     let w = world(1);
     let vault_id = Store::vault_id(&w.devices[0].store);
@@ -467,10 +467,12 @@ fn an_op_from_the_far_future_is_refused() {
     fast.insert_item(&w.vk_p, login("from the future")).unwrap();
 
     let ops = Store::ops_after(&fast, Store::device_id(&fast), 0, 10).unwrap();
-    assert!(is_sync_error(
-        w.devices[0].store.apply(ops),
-        &SyncError::ClockSkew
-    ));
+    let far = ops[0].body.hlc;
+    let device = &mut w.devices[0].store;
+    assert_eq!(device.apply(ops).unwrap().became_current, 1);
+    device.insert_item(&w.vk_p, login("from today")).unwrap();
+    let own = Store::ops_after(device, Store::device_id(device), 0, 10).unwrap();
+    assert!(own.last().unwrap().body.hlc < far);
 }
 
 #[derive(Debug, Clone)]

@@ -464,7 +464,9 @@ impl Content {
     /// domain of the row it was stored in.
     pub fn from_plaintext(plaintext: &[u8], domain: DomainId) -> Result<Self, VaultError> {
         let mut record = ItemRecord::decode(plaintext).map_err(|_| VaultError::MalformedItem)?;
-        let content = record.content.take().ok_or(VaultError::MalformedItem)?;
+        // Fields this version does not know are skipped, so a kind from a
+        // newer version reads as no content at all.
+        let content = record.content.take().ok_or(VaultError::UnknownItemKind)?;
         if content.kind().domain() != domain {
             return Err(VaultError::MalformedItem);
         }
@@ -617,10 +619,17 @@ mod tests {
 
     #[test]
     fn garbage_and_empty_records_are_rejected() {
-        for bytes in [&[][..], &[0xFF, 0xFF, 0xFF], &[0x0A, 0x05, 0x01]] {
+        for bytes in [&[0xFF, 0xFF, 0xFF][..], &[0x0A, 0x05, 0x01]] {
             assert!(matches!(
                 Content::from_plaintext(bytes, DomainId::Password),
                 Err(VaultError::MalformedItem)
+            ));
+        }
+        // Nothing at all, and a field that no kind has yet.
+        for bytes in [&[][..], &[0xFA, 0x01, 0x02, 0x0A, 0x00]] {
+            assert!(matches!(
+                Content::from_plaintext(bytes, DomainId::Password),
+                Err(VaultError::UnknownItemKind)
             ));
         }
     }

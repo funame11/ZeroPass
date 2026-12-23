@@ -192,7 +192,10 @@ fn corrupt(_: impl Sized) -> VaultError {
     VaultError::Corrupt("malformed key update")
 }
 
-fn insert_key_update(conn: &Connection, update: &KeyUpdate) -> Result<usize, VaultError> {
+pub(crate) fn insert_key_update(
+    conn: &Connection,
+    update: &KeyUpdate,
+) -> Result<usize, VaultError> {
     Ok(conn.execute(
         "INSERT OR IGNORE INTO key_updates (domain, epoch, device_id, wrapped_key, signature)
          VALUES (?1, ?2, ?3, ?4, ?5)",
@@ -422,6 +425,14 @@ impl Store {
     /// every device in good standing has or will receive. Rebuild the ring
     /// afterwards ([`Self::refreshed`]).
     pub(crate) fn rotate_key<D: Domain>(&mut self, ring: &KeyRing<D>) -> Result<u32, VaultError> {
+        let update = self.next_key(ring)?;
+        insert_key_update(&self.conn, &update)?;
+        Ok(update.epoch)
+    }
+
+    /// Generates the key of the next generation of domain `D` and signs the key
+    /// update that leads to it, without storing it.
+    fn next_key<D: Domain>(&self, ring: &KeyRing<D>) -> Result<KeyUpdate, VaultError> {
         let signer = self.signer(ring)?;
         let (newest_epoch, newest_key) = ring.newest();
         let epoch = newest_epoch
@@ -429,16 +440,14 @@ impl Store {
             .ok_or(VaultError::Corrupt("key generations are exhausted"))?;
         let next = VaultKey::<D>::generate()?;
         let wrapped = newest_key.wrap_successor(&next, &self.vault_id(), epoch)?;
-        let update = KeyUpdate::sign(
+        Ok(KeyUpdate::sign(
             &self.vault_id(),
             D::ID,
             epoch,
             self.device_id(),
             &signer,
             wrapped,
-        );
-        insert_key_update(&self.conn, &update)?;
-        Ok(epoch)
+        ))
     }
 }
 
@@ -523,14 +532,23 @@ impl Vault {
             Self::key::<Passkey>(&mut self.keys, &self.store, &self.auto_lock)?;
         }
 
-        let ring = Self::key::<Password>(&mut self.keys, &self.store, &self.auto_lock)?;
-        let revocation = self.store.revoke_device(ring, device_id)?;
-        self.rotate_key::<Password>()?;
+        let mut updates = vec![self.store.next_key::<Password>(self.keys.held()?)?];
         if totp {
-            self.rotate_key::<Totp>()?;
+            updates.push(self.store.next_key::<Totp>(self.keys.held()?)?);
         }
         if passkey {
-            self.rotate_key::<Passkey>()?;
+            updates.push(self.store.next_key::<Passkey>(self.keys.held()?)?);
+        }
+        let ring = self.keys.held::<Password>()?;
+        let revocation = self.store.revoke_device(ring, device_id, &updates)?;
+
+        // Take the new keys into use at once.
+        Self::key::<Password>(&mut self.keys, &self.store, &self.auto_lock)?;
+        if totp {
+            Self::key::<Totp>(&mut self.keys, &self.store, &self.auto_lock)?;
+        }
+        if passkey {
+            Self::key::<Passkey>(&mut self.keys, &self.store, &self.auto_lock)?;
         }
         Ok(revocation)
     }

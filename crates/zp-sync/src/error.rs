@@ -35,15 +35,19 @@ pub enum SyncError {
         got: u64,
     },
     /// An op carries the identifier of an op already held, with other content.
-    #[error("op {seq} of device {device} conflicts with the op already held")]
+    /// The author wrote on from an older copy of its vault file.
+    #[error(
+        "device {device} has written two different changes with the number {seq}: its vault file \
+        was put back from an older copy; revoke that device and set it up anew"
+    )]
     ConflictingOp {
         /// The authoring device.
         device: DeviceId,
         /// The sequence number.
         seq: u64,
     },
-    /// An op's clock stamp lies too far in the future.
-    #[error("an op's clock stamp is too far in the future; check the device clocks")]
+    /// An op's clock stamp lies beyond every date a version may have.
+    #[error("an op's clock stamp is out of range; check the date of the device that wrote it")]
     ClockSkew,
     /// A message could not be decoded.
     #[error("malformed message: {0}")]

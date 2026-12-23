@@ -119,6 +119,9 @@ pub(crate) struct Listing {
     /// Live items written with keys that have not reached this device
     /// (ADR-0011): they are not in `items`.
     unreadable: u32,
+    /// Live items of kinds that only a newer version of ZeroPass knows: not in
+    /// `items` either.
+    newer: u32,
 }
 
 /// The items of a domain. A locked domain is an error (`Locked`): listing
@@ -147,6 +150,7 @@ pub(crate) async fn list_items(app: AppHandle, domain: String) -> CommandResult<
                 })
                 .collect(),
             unreadable: items.unreadable,
+            newer: items.newer,
         })
     })
     .await

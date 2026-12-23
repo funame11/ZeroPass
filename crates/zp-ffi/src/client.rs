@@ -168,6 +168,9 @@ pub struct ItemList {
     pub items: Vec<ItemSummary>,
     /// How many items this device has no keys for (ADR-0011).
     pub unreadable: u32,
+    /// How many a newer version of ZeroPass made, of a kind this one does not
+    /// know.
+    pub newer: u32,
 }
 
 /// What an item holds, as far as the app may see it (`docs/spec/ipc.md` §6):
@@ -729,6 +732,7 @@ impl VaultClient {
                 })
                 .collect(),
             unreadable: items.unreadable,
+            newer: items.newer,
         })
     }
 

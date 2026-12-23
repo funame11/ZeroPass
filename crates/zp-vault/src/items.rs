@@ -17,13 +17,21 @@
 use rusqlite::{OptionalExtension, Row, Transaction, TransactionBehavior, params};
 use zp_crypto::{
     CryptoError, DeviceId, DeviceSigningKey, Domain, DomainId, ItemContext, ItemId, ItemKey,
-    SignatureBytes, VaultId,
+    Passkey, Password, SignatureBytes, Totp, VaultId,
 };
 use zp_sync::{Hlc, Op, OpBody, Payload};
 
-use crate::keys::KeySource;
+use crate::keys::{KeyRing, KeySource};
 use crate::model::{Content, Item};
 use crate::{Store, VaultError};
+
+/// The largest content of an item: 512 KiB. A sync message holds 1 MiB at most
+/// (`docs/spec/sync.md` §7), and a version that fits in none would keep every
+/// later change of this device from reaching the others.
+pub const MAX_ITEM_LEN: usize = 512 * 1024;
+/// [`Store::ops_after`] stops reading once the ops take up this much, so that
+/// they fit a message between the processes of a device (16 MiB).
+const MAX_OPS_LEN: usize = 4 * 1024 * 1024;
 
 /// One stored version of an item, exactly as it is on disk.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -134,11 +142,23 @@ pub(crate) fn read_row(row: &Row<'_>) -> Result<Result<ItemRow, VaultError>, rus
 }
 
 /// What opening a stored version gave.
-enum Opened {
+pub(crate) enum Opened {
     /// Its content (`None` for a tombstone), boxed: a content is large.
     Content(Option<Box<Content>>),
     /// No key held here opens its item key.
     NotHeld,
+    /// It opened, but is of a kind this version of ZeroPass does not know.
+    UnknownKind,
+}
+
+/// How many live items a list leaves out, and why.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct LeftOut {
+    /// Written with a key that has not reached this device (ADR-0011 §3).
+    pub no_key: usize,
+    /// Of a kind this version of ZeroPass does not know: a newer version on
+    /// another device made them.
+    pub unknown_kind: usize,
 }
 
 fn context(vault_id: VaultId, row: &ItemRow) -> ItemContext {
@@ -214,10 +234,12 @@ pub(crate) fn hlc_max(conn: &rusqlite::Connection) -> Result<u64, VaultError> {
     u64::try_from(stamp).map_err(|_| VaultError::Corrupt("negative clock stamp"))
 }
 
+/// Stores where the clock stands. It may go back: a clock that was wrong and has
+/// been set right does. `tx` must have read it too, and hold the write lock.
 pub(crate) fn set_hlc_max(tx: &Transaction<'_>, stamp: u64) -> Result<(), VaultError> {
     let stamp = i64::try_from(stamp).map_err(|_| VaultError::ClockExhausted)?;
     tx.execute(
-        "UPDATE sync_state SET hlc_max = max(hlc_max, ?1) WHERE id = 1",
+        "UPDATE sync_state SET hlc_max = ?1 WHERE id = 1",
         params![stamp],
     )?;
     Ok(())
@@ -250,14 +272,123 @@ pub(crate) fn set_held_seq(
 }
 
 /// What a local write does to one item.
-enum Change {
-    /// Create a new item with this content.
-    Create(Content),
+pub(crate) enum Change {
+    /// Create a new item with this (new) identifier and content.
+    Create(ItemId, Content),
     /// Replace the content of an existing live item.
     Update(ItemId, Content),
     /// Delete an existing live item.
     Delete(ItemId),
 }
+
+/// Local changes in one transaction, whatever the domains.
+///
+/// The clock stamp and sequence number of each version are taken inside the
+/// transaction, so concurrent writers (another process on the same file)
+/// cannot issue duplicates.
+struct LocalWrites<'t, 'c> {
+    tx: &'t Transaction<'c>,
+    vault_id: VaultId,
+    device_id: DeviceId,
+    now_ms: u64,
+    clock: Hlc,
+    seq: u64,
+}
+
+impl<'t, 'c> LocalWrites<'t, 'c> {
+    /// `tx` must hold the write lock.
+    fn begin(
+        tx: &'t Transaction<'c>,
+        vault_id: VaultId,
+        device_id: DeviceId,
+        now_ms: u64,
+    ) -> Result<Self, VaultError> {
+        Ok(Self {
+            tx,
+            vault_id,
+            device_id,
+            now_ms,
+            clock: Hlc::resume_after(hlc_max(tx)?),
+            seq: held_seq(tx, device_id)?,
+        })
+    }
+
+    /// Applies changes to items of domain `D` as new versions signed by
+    /// `signer`. Returns the item identifiers in order.
+    fn write<D: Domain>(
+        &mut self,
+        key: &impl KeySource<D>,
+        signer: &DeviceSigningKey,
+        changes: Vec<Change>,
+    ) -> Result<Vec<ItemId>, VaultError> {
+        let (key_epoch, write_key) = key.write_key();
+        let mut ids = Vec::with_capacity(changes.len());
+        for change in changes {
+            let (item_id, content, must_exist) = match change {
+                Change::Create(item_id, content) => (item_id, Some(content), false),
+                Change::Update(item_id, content) => (item_id, Some(content), true),
+                Change::Delete(item_id) => (item_id, None, true),
+            };
+            if let Some(content) = &content {
+                debug_assert_eq!(content.kind().domain(), D::ID);
+            }
+            // Updates and deletions need a live item of this domain.
+            let mut replaced = 0;
+            if must_exist {
+                let current = current_row(self.tx, item_id)?
+                    .filter(|row| row.payload.is_some())
+                    .ok_or(VaultError::ItemNotFound)?;
+                if current.domain != D::ID {
+                    return Err(VaultError::DomainMismatch);
+                }
+                replaced = current.hlc;
+            }
+
+            self.seq += 1;
+            let mut row = ItemRow {
+                item_id,
+                domain: D::ID,
+                hlc: self
+                    .clock
+                    .tick(self.now_ms, replaced)
+                    .ok_or(VaultError::ClockExhausted)?,
+                device_id: self.device_id,
+                seq: self.seq,
+                key_epoch,
+                payload: None,
+                signature: None,
+            };
+            if let Some(content) = content {
+                let plaintext = content.to_plaintext();
+                if plaintext.len() > MAX_ITEM_LEN {
+                    return Err(VaultError::ItemTooLarge {
+                        len: plaintext.len(),
+                    });
+                }
+                let ctx = context(self.vault_id, &row);
+                let dek = ItemKey::<D>::generate()?;
+                row.payload = Some(Payload {
+                    ciphertext: dek.seal_item(&ctx, &plaintext)?,
+                    wrapped_dek: write_key.wrap_item_key(&dek, &ctx)?,
+                });
+            }
+            sign_row(&mut row, &self.vault_id, signer);
+            make_current(self.tx, &row)?;
+            ids.push(item_id);
+        }
+        Ok(ids)
+    }
+
+    /// Records how far the clock and the sequence numbers have come. The caller
+    /// commits.
+    fn finish(self) -> Result<(), VaultError> {
+        set_hlc_max(self.tx, self.clock.last())?;
+        set_held_seq(self.tx, self.device_id, self.seq)
+    }
+}
+
+/// New items of domain `D`, and the keys to write them with.
+pub(crate) type NewItems<'k, D> = (&'k KeyRing<D>, Vec<(ItemId, Content)>);
 
 impl Store {
     /// Reads the current version of an item, tombstones included.
@@ -267,73 +398,66 @@ impl Store {
 
     /// Applies local changes to items of domain `D` as new signed versions, all in
     /// one transaction. Returns the item identifiers in order.
-    ///
-    /// The clock stamp and sequence number of each version are taken inside the
-    /// transaction, so concurrent writers (another process on the same file)
-    /// cannot issue duplicates.
     fn write_local<D: Domain>(
         &mut self,
         key: &impl KeySource<D>,
         changes: Vec<Change>,
     ) -> Result<Vec<ItemId>, VaultError> {
         let signer = self.signer(key)?;
-        let (key_epoch, write_key) = key.write_key();
         let (vault_id, device_id, now_ms) = (self.vault_id(), self.device_id(), self.now_ms());
-
         let tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let mut clock = Hlc::resume_after(hlc_max(&tx)?);
-        let mut seq = held_seq(&tx, device_id)?;
-        let mut ids = Vec::with_capacity(changes.len());
-
-        for change in changes {
-            let (item_id, content, must_exist) = match change {
-                Change::Create(content) => (ItemId::generate()?, Some(content), false),
-                Change::Update(item_id, content) => (item_id, Some(content), true),
-                Change::Delete(item_id) => (item_id, None, true),
-            };
-            if let Some(content) = &content {
-                debug_assert_eq!(content.kind().domain(), D::ID);
-            }
-            // Updates and deletions need a live item of this domain.
-            if must_exist {
-                let current = current_row(&tx, item_id)?
-                    .filter(|row| row.payload.is_some())
-                    .ok_or(VaultError::ItemNotFound)?;
-                if current.domain != D::ID {
-                    return Err(VaultError::DomainMismatch);
-                }
-            }
-
-            seq += 1;
-            let mut row = ItemRow {
-                item_id,
-                domain: D::ID,
-                hlc: clock.tick(now_ms).ok_or(VaultError::ClockExhausted)?,
-                device_id,
-                seq,
-                key_epoch,
-                payload: None,
-                signature: None,
-            };
-            if let Some(content) = content {
-                let ctx = context(vault_id, &row);
-                let dek = ItemKey::<D>::generate()?;
-                row.payload = Some(Payload {
-                    ciphertext: dek.seal_item(&ctx, &content.to_plaintext())?,
-                    wrapped_dek: write_key.wrap_item_key(&dek, &ctx)?,
-                });
-            }
-            sign_row(&mut row, &vault_id, &signer);
-            make_current(&tx, &row)?;
-            ids.push(item_id);
-        }
-
-        set_hlc_max(&tx, clock.last())?;
-        set_held_seq(&tx, device_id, seq)?;
+        let mut writes = LocalWrites::begin(&tx, vault_id, device_id, now_ms)?;
+        let ids = writes.write(key, &signer, changes)?;
+        writes.finish()?;
         tx.commit()?;
         Ok(ids)
+    }
+
+    /// Stores new items of several domains, all of them or none.
+    pub(crate) fn insert_across_domains(
+        &mut self,
+        password: Option<NewItems<'_, Password>>,
+        totp: Option<NewItems<'_, Totp>>,
+        passkey: Option<NewItems<'_, Passkey>>,
+    ) -> Result<(), VaultError> {
+        /// The keys, the signing key taken from them, and the changes.
+        type Prepared<'k, D> = (&'k KeyRing<D>, DeviceSigningKey, Vec<Change>);
+        fn prepare<'k, D: Domain>(
+            store: &Store,
+            new: Option<NewItems<'k, D>>,
+        ) -> Result<Option<Prepared<'k, D>>, VaultError> {
+            new.map(|(ring, items)| {
+                let changes = items
+                    .into_iter()
+                    .map(|(id, content)| Change::Create(id, content))
+                    .collect();
+                Ok((ring, store.signer(ring)?, changes))
+            })
+            .transpose()
+        }
+        let password = prepare(self, password)?;
+        let totp = prepare(self, totp)?;
+        let passkey = prepare(self, passkey)?;
+
+        let (vault_id, device_id, now_ms) = (self.vault_id(), self.device_id(), self.now_ms());
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let mut writes = LocalWrites::begin(&tx, vault_id, device_id, now_ms)?;
+        if let Some((ring, signer, changes)) = password {
+            writes.write(ring, &signer, changes)?;
+        }
+        if let Some((ring, signer, changes)) = totp {
+            writes.write(ring, &signer, changes)?;
+        }
+        if let Some((ring, signer, changes)) = passkey {
+            writes.write(ring, &signer, changes)?;
+        }
+        writes.finish()?;
+        tx.commit()?;
+        Ok(())
     }
 
     /// The signed ops authored by `device` with sequence numbers above
@@ -342,6 +466,7 @@ impl Store {
     /// The result is always a gap-free run starting at `after_seq + 1`: it ends
     /// early at a version this device has not signed yet (see
     /// [`Store::sign_unsigned`]), because later ops cannot be applied without it.
+    /// It also ends once the ops take up a few MiB; ask again for the rest.
     pub fn ops_after(
         &self,
         device: DeviceId,
@@ -360,6 +485,7 @@ impl Store {
         let rows = statement.query_map(params![device.as_bytes(), after, limit], read_row)?;
 
         let mut ops = Vec::new();
+        let mut len = 0;
         // `None` once the sequence numbers are exhausted.
         let mut next = after_seq.checked_add(1);
         for row in rows {
@@ -368,7 +494,13 @@ impl Store {
             let Some(op) = row.to_op().filter(|op| op.body.seq == expected) else {
                 break;
             };
+            len += op.body.payload.as_ref().map_or(0, |payload| {
+                payload.wrapped_dek.len() + payload.ciphertext.len()
+            });
             ops.push(op);
+            if len >= MAX_OPS_LEN {
+                break;
+            }
             next = expected.checked_add(1);
         }
         Ok(ops)
@@ -382,6 +514,7 @@ impl Store {
     ) -> Result<Option<Content>, VaultError> {
         match self.open_version_if_held(key, row)? {
             Opened::Content(content) => Ok(content.map(|content| *content)),
+            Opened::UnknownKind => Err(VaultError::UnknownItemKind),
             // No key of that generation here at all: it has not arrived yet.
             Opened::NotHeld if key.keys_of(row.key_epoch).is_empty() => {
                 Err(VaultError::KeyGenerationUnavailable {
@@ -396,9 +529,10 @@ impl Store {
         }
     }
 
-    /// Like [`Self::open_version`], but tells apart a version that no key held
-    /// here opens, which a list leaves out and counts.
-    fn open_version_if_held<D: Domain>(
+    /// Like [`Self::open_version`], but tells apart the versions that a list
+    /// leaves out and counts: those no key held here opens, and those of a kind
+    /// this version of ZeroPass does not know.
+    pub(crate) fn open_version_if_held<D: Domain>(
         &self,
         key: &impl KeySource<D>,
         row: &ItemRow,
@@ -429,8 +563,11 @@ impl Store {
         };
         // The item key opened: whatever fails from here is an error.
         let plaintext = dek.open_item(&ctx, &payload.ciphertext)?;
-        Content::from_plaintext(&plaintext, row.domain)
-            .map(|content| Opened::Content(Some(Box::new(content))))
+        match Content::from_plaintext(&plaintext, row.domain) {
+            Ok(content) => Ok(Opened::Content(Some(Box::new(content)))),
+            Err(VaultError::UnknownItemKind) => Ok(Opened::UnknownKind),
+            Err(error) => Err(error),
+        }
     }
 
     /// Stores a new item and returns its identifier.
@@ -439,7 +576,8 @@ impl Store {
         key: &impl KeySource<I::Domain>,
         item: I,
     ) -> Result<ItemId, VaultError> {
-        let ids = self.write_local(key, vec![Change::Create(item.into_content())])?;
+        let change = Change::Create(ItemId::generate()?, item.into_content());
+        let ids = self.write_local(key, vec![change])?;
         Ok(ids[0])
     }
 
@@ -453,8 +591,8 @@ impl Store {
     ) -> Result<Vec<ItemId>, VaultError> {
         let changes = items
             .into_iter()
-            .map(|item| Change::Create(item.into_content()))
-            .collect();
+            .map(|item| Ok(Change::Create(ItemId::generate()?, item.into_content())))
+            .collect::<Result<_, VaultError>>()?;
         self.write_local(key, changes)
     }
 
@@ -521,30 +659,30 @@ impl Store {
         Ok(self.list_readable_items(key)?.0)
     }
 
-    /// Decrypts the live items of domain `D` that the keys held here open, and
-    /// counts those they do not: written with a key that has not reached this
-    /// device (ADR-0011 §3).
+    /// Decrypts the live items of domain `D` that this device can show, and
+    /// counts the others. One item it cannot show does not hide the rest.
     pub fn list_readable_items<D: Domain>(
         &self,
         key: &impl KeySource<D>,
-    ) -> Result<(Vec<(ItemId, Content)>, usize), VaultError> {
+    ) -> Result<(Vec<(ItemId, Content)>, LeftOut), VaultError> {
         let mut statement = self.conn.prepare(&format!(
             "SELECT {COLUMNS} FROM items WHERE domain = ?1 AND deleted = 0 ORDER BY item_id"
         ))?;
         let rows = statement.query_map(params![D::ID.as_u8()], read_row)?;
 
         let mut items = Vec::new();
-        let mut unreadable = 0;
+        let mut left_out = LeftOut::default();
         for row in rows {
             let row = row??;
             match self.open_version_if_held(key, &row)? {
                 Opened::Content(content) => {
                     items.push((row.item_id, *content.ok_or_else(|| corrupt(()))?));
                 }
-                Opened::NotHeld => unreadable += 1,
+                Opened::NotHeld => left_out.no_key += 1,
+                Opened::UnknownKind => left_out.unknown_kind += 1,
             }
         }
-        Ok((items, unreadable))
+        Ok((items, left_out))
     }
 
     /// Decrypts the live items of domain `D` and returns those matching `query`
@@ -608,7 +746,7 @@ mod tests {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicU64, Ordering};
 
-    use zp_crypto::{CryptoError, Passkey, Password, Totp, VaultKey};
+    use zp_crypto::VaultKey;
 
     use super::*;
     use crate::clock::Clock;
@@ -754,7 +892,7 @@ mod tests {
         let vector_before = f.store.version_vector().unwrap();
         // The second change refers to an item that does not exist.
         let changes = vec![
-            Change::Create(login("new").into_content()),
+            Change::Create(ItemId::from_bytes([8; 16]), login("new").into_content()),
             Change::Delete(ItemId::from_bytes([9; 16])),
         ];
         assert!(matches!(
@@ -896,6 +1034,37 @@ mod tests {
     }
 
     #[test]
+    fn an_item_of_a_newer_kind_does_not_hide_the_others() {
+        let mut f = fixture();
+        f.store.insert_item(&f.vk_p, login("pw")).unwrap();
+        let id = f.store.insert_item(&f.vk_p, login("newer")).unwrap();
+        // As a newer version would write it: a field no kind has here.
+        let mut row = f.store.current_row(id).unwrap().unwrap();
+        let ctx = context(f.store.vault_id(), &row);
+        let dek = ItemKey::<Password>::generate().unwrap();
+        row.payload = Some(Payload {
+            ciphertext: dek.seal_item(&ctx, &[0xFA, 0x01, 0x00]).unwrap(),
+            wrapped_dek: f.vk_p.wrap_item_key(&dek, &ctx).unwrap(),
+        });
+        let payload = row.payload.unwrap();
+        f.store
+            .conn
+            .execute(
+                "UPDATE items SET ciphertext = ?1, wrapped_dek = ?2 WHERE item_id = ?3",
+                params![payload.ciphertext, payload.wrapped_dek, id.as_bytes()],
+            )
+            .unwrap();
+
+        let (items, left_out) = f.store.list_readable_items(&f.vk_p).unwrap();
+        assert_eq!(items.len(), 1);
+        assert_eq!((left_out.no_key, left_out.unknown_kind), (0, 1));
+        assert!(matches!(
+            f.store.get_content(&f.vk_p, id),
+            Err(VaultError::UnknownItemKind)
+        ));
+    }
+
+    #[test]
     fn unsigned_versions_end_the_run_until_they_are_signed() {
         let mut f = fixture();
         let device = f.store.device_id();
@@ -979,9 +1148,9 @@ mod tests {
         ));
         // A list leaves out what the keys held do not open, and counts it
         // (ADR-0011 §3), instead of failing as a whole.
-        let (items, unreadable) = f.store.list_readable_items(&other).unwrap();
+        let (items, left_out) = f.store.list_readable_items(&other).unwrap();
         assert!(items.is_empty());
-        assert_eq!(unreadable, 1);
+        assert_eq!((left_out.no_key, left_out.unknown_kind), (1, 0));
         assert!(f.store.list_items(&other).unwrap().is_empty());
     }
 

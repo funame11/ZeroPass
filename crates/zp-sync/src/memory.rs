@@ -149,6 +149,7 @@ impl MemoryLog {
         {
             return Err(SyncError::DomainChanged);
         }
+        let current = self.current(&item_id).map_or(0, |op| op.body.hlc);
         let body = OpBody {
             device_id: self.device_id,
             seq: self.vector.get(&self.device_id) + 1,
@@ -156,7 +157,7 @@ impl MemoryLog {
             domain,
             hlc: self
                 .clock
-                .tick(self.now_ms)
+                .tick(self.now_ms, current)
                 .ok_or(SyncError::MalformedOp("clock exhausted"))?,
             key_epoch: 1,
             payload,
@@ -178,7 +179,7 @@ impl MemoryLog {
         if placement == Placement::Current {
             self.current.insert(op.body.item_id, id);
         }
-        self.clock.observe(op.body.hlc);
+        self.clock.observe(op.body.hlc, self.now_ms);
         self.vector.advance(op.body.device_id, op.body.seq);
         self.ops.insert(id, op);
         placement
@@ -210,7 +211,7 @@ impl MemoryLog {
 
     fn apply_one(&mut self, op: Op, report: &mut ApplyReport) -> Result<(), SyncError> {
         let held = self.vector.get(&op.body.device_id);
-        match check_incoming(&op, &self.vault_id, &self.registry, held, self.now_ms)? {
+        match check_incoming(&op, &self.vault_id, &self.registry, held)? {
             Incoming::Duplicate => {
                 // The same identifier must mean the same op.
                 let existing = &self.ops[&(op.body.device_id, op.body.seq)];
@@ -324,6 +325,7 @@ mod tests {
 
     use super::*;
     use crate::hlc::MAX_CLOCK_SKEW_MS;
+    use crate::{InMemoryError, sync_in_memory};
 
     fn payload(byte: u8) -> Option<Payload> {
         Some(Payload {
@@ -615,24 +617,72 @@ mod tests {
     }
 
     #[test]
-    fn ops_from_the_far_future_are_refused() {
+    fn a_device_with_a_wrong_clock_neither_stops_the_sync_nor_moves_the_other_clocks() {
         let mut logs = devices(2);
         let (a, b) = logs.split_at_mut(1);
         let (a, b) = (&mut a[0], &mut b[0]);
 
-        // Within the tolerated skew: accepted, and B's clock moves past it.
+        // Within the tolerated skew: B's clock moves past it.
         a.set_now_ms(b.now_ms() + MAX_CLOCK_SKEW_MS);
         let near = a.write(item(1), DomainId::Password, payload(1)).unwrap();
         b.apply(vec![near.clone()]).unwrap();
         let after = b.write(item(2), DomainId::Password, payload(1)).unwrap();
         assert!(after.body.hlc > near.body.hlc);
 
-        // Beyond it: refused, and B's clock is not dragged along.
-        a.set_now_ms(b.now_ms() + MAX_CLOCK_SKEW_MS + 60_000);
+        // Beyond it: taken in as well, but B's clock is not dragged along.
+        let right = a.now_ms();
+        a.set_now_ms(b.now_ms() + 365 * MAX_CLOCK_SKEW_MS);
         let far = a.write(item(3), DomainId::Password, payload(1)).unwrap();
-        assert_eq!(b.apply(vec![far.clone()]), Err(SyncError::ClockSkew));
+        assert_eq!(b.apply(vec![far.clone()]).unwrap().became_current, 1);
         let next = b.write(item(4), DomainId::Password, payload(1)).unwrap();
         assert!(next.body.hlc < far.body.hlc);
+        // B can still change that item, and A takes the change over.
+        let edit = b.write(item(3), DomainId::Password, payload(2)).unwrap();
+        a.apply(vec![after, next, edit.clone()]).unwrap();
+        assert_eq!(a.current(&item(3)), Some(&edit));
+        // Once its own clock is set right, A goes back to the present.
+        a.set_now_ms(right);
+        let back = a.write(item(5), DomainId::Password, payload(1)).unwrap();
+        assert!(back.body.hlc < far.body.hlc);
+
+        // No version may take the last stamps there are.
+        let last = OpBody {
+            seq: back.body.seq + 1,
+            hlc: crate::hlc::MAX_STAMP,
+            ..back.body.clone()
+        }
+        .sign(&a.vault_id(), &a.signing_key);
+        assert_eq!(b.apply(vec![back, last]), Err(SyncError::ClockSkew));
+    }
+
+    #[test]
+    fn a_device_put_back_from_an_older_copy_is_noticed() {
+        let mut logs = devices(2);
+        logs[0]
+            .write(item(1), DomainId::Password, payload(1))
+            .unwrap();
+        let (a, b) = logs.split_at_mut(1);
+        let (a, b) = (&mut a[0], &mut b[0]);
+        sync_in_memory(a, b).unwrap();
+        let copy = (a.ops.clone(), a.vector.clone(), a.current.clone());
+        a.write(item(2), DomainId::Password, payload(2)).unwrap();
+        sync_in_memory(a, b).unwrap();
+
+        // The copy comes back. Unless something is written first, the next sync
+        // brings back what it lacks.
+        (a.ops, a.vector, a.current) = copy.clone();
+        sync_in_memory(a, b).unwrap();
+        assert_eq!(a.snapshot(), b.snapshot());
+
+        // Otherwise the numbers are used twice, whoever is ahead.
+        (a.ops, a.vector, a.current) = copy;
+        let device = a.device_id();
+        for n in 3..6 {
+            a.write(item(n), DomainId::Password, payload(n)).unwrap();
+            let (InMemoryError::A(error) | InMemoryError::B(error)) =
+                sync_in_memory(a, b).unwrap_err();
+            assert_eq!(error, SyncError::ConflictingOp { device, seq: 2 });
+        }
     }
 
     #[test]
@@ -766,8 +816,6 @@ mod tests {
             }
             let mut delivered: Vec<Op> = Vec::new();
             let observer = &mut observers[0];
-            // The observer's clock must not reject anything.
-            observer.set_now_ms(u64::MAX >> 17);
 
             let mut step = 0;
             while queues.iter().any(|queue| !queue.is_empty()) {

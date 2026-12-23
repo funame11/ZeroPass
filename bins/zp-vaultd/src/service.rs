@@ -12,7 +12,7 @@ use zp_crypto::{
 use zp_ipc::RelayEnd;
 use zp_ipc::proto::{self, ErrorCode, request, response};
 use zp_vault::model::Content;
-use zp_vault::{Clock, CreateOptions, KdfChoice, Place, Vault, VaultError};
+use zp_vault::{Clock, CreateOptions, KdfChoice, LeftOut, Place, Vault, VaultError};
 
 use crate::broker::Agents;
 use crate::convert::{self, NewItem, bad_request, domain_name, locked, vault_error};
@@ -732,20 +732,19 @@ impl Service {
     }
 
     fn list_items(&self, state: &mut State, request: &proto::ListItems) -> Reply {
-        /// The items that match `query`, and how many the keys held here do
-        /// not open (ADR-0011).
+        /// The items that match `query`, and how many this device cannot show.
         fn list<D: Domain>(
             vault: &mut Vault,
             query: &str,
-        ) -> Result<(Vec<(ItemId, Content)>, usize), VaultError> {
-            let (mut items, unreadable) = vault.list_readable::<D>()?;
+        ) -> Result<(Vec<(ItemId, Content)>, LeftOut), VaultError> {
+            let (mut items, left_out) = vault.list_readable::<D>()?;
             if !query.is_empty() {
                 items.retain(|(_, content)| content.matches(query));
             }
-            Ok((items, unreadable))
+            Ok((items, left_out))
         }
         let vault = self.vault(state)?;
-        let (mut items, unreadable) = match convert::domain_from_proto(request.domain)? {
+        let (mut items, left_out) = match convert::domain_from_proto(request.domain)? {
             DomainId::Password => list::<Password>(vault, &request.query),
             DomainId::Totp => list::<Totp>(vault, &request.query),
             DomainId::Passkey => list::<Passkey>(vault, &request.query),
@@ -759,7 +758,8 @@ impl Service {
                 .iter()
                 .filter_map(|(id, content)| convert::summary(*id, content))
                 .collect(),
-            unreadable: u32::try_from(unreadable).unwrap_or(u32::MAX),
+            unreadable: u32::try_from(left_out.no_key).unwrap_or(u32::MAX),
+            newer: u32::try_from(left_out.unknown_kind).unwrap_or(u32::MAX),
         }))
     }
 
