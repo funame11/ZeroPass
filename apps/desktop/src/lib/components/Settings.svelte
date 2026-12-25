@@ -9,43 +9,29 @@
     updates,
     updateWords,
     type AppInfo,
+    type RecoveryStatus,
     type Status,
     type UpdateSettings,
     type UpdateStatus,
   } from "../api";
+  import Recovery from "./Recovery.svelte";
   import Transfer from "./Transfer.svelte";
   import UpdateOffer from "./UpdateOffer.svelte";
 
   let {
     status,
     info,
+    recovery,
+    onstate,
     onchanged,
-  }: { status: Status; info: AppInfo | null; onchanged: () => void } = $props();
-
-  // Recovery kit.
-  let recoveryKey = $state("");
-  let kitBusy = $state(false);
-  let kitError = $state("");
-
-  async function createKit() {
-    kitBusy = true;
-    kitError = "";
-    try {
-      recoveryKey = await items.createRecoveryKit(status.has_recovery_kit);
-    } catch (caught) {
-      kitError =
-        isCommandError(caught) && caught.code === "UserCancelled"
-          ? "Windows Hello was cancelled. Every part of the vault must be open to make a recovery kit."
-          : errorMessage(caught);
-    } finally {
-      kitBusy = false;
-    }
-  }
-
-  function writtenDown() {
-    recoveryKey = "";
-    onchanged();
-  }
+  }: {
+    status: Status;
+    info: AppInfo | null;
+    /** `null` until known. */
+    recovery: RecoveryStatus | null;
+    onstate: (state: RecoveryStatus) => void;
+    onchanged: () => void;
+  } = $props();
 
   // Master password.
   let current = $state("");
@@ -132,45 +118,7 @@
 <div class="settings">
   <h2>Settings</h2>
 
-  <section class="card block">
-    <h3>Recovery kit</h3>
-    {#if recoveryKey}
-      <p class="notice warn">
-        Write this recovery key down and keep it offline, away from this
-        device. It is shown only now. With it and a copy of the vault file you
-        can get back into the vault if you forget the master password or lose
-        this device's Windows Hello.
-      </p>
-      <p class="key mono" aria-label="recovery key">{recoveryKey}</p>
-      <div>
-        <button class="button primary" onclick={writtenDown}>I have written it down</button>
-      </div>
-    {:else}
-      {#if status.has_recovery_kit}
-        <p class="muted">
-          This vault has a recovery kit. Making a new one makes the old
-          recovery key stop working.
-        </p>
-      {:else}
-        <p class="notice warn">
-          This vault has no recovery kit. Without one, a forgotten master
-          password or a lost device means the vault is lost.
-        </p>
-      {/if}
-      <p class="muted small">
-        Every part of the vault must be open: Windows Hello asks up to twice,
-        once for your one-time codes and once for your passkeys.
-      </p>
-      <div>
-        <button class="button" class:primary={!status.has_recovery_kit} onclick={() => void createKit()} disabled={kitBusy}>
-          {kitBusy ? "Waiting…" : status.has_recovery_kit ? "Make a new recovery kit" : "Make a recovery kit"}
-        </button>
-      </div>
-    {/if}
-    {#if kitError}
-      <p class="notice error" role="alert">{kitError}</p>
-    {/if}
-  </section>
+  <Recovery {status} state={recovery} {onstate} {onchanged} />
 
   <section class="card block">
     <h3>Master password</h3>
@@ -279,16 +227,6 @@
     display: flex;
     flex-direction: column;
     gap: 12px;
-  }
-
-  .key {
-    padding: 14px;
-    border: 2px dashed var(--warn);
-    border-radius: var(--radius);
-    font-size: 18px;
-    text-align: center;
-    word-break: break-all;
-    user-select: all;
   }
 
   .small {

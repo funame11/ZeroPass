@@ -6408,6 +6408,7 @@ dependencies = [
  "serde_json",
  "tauri",
  "tauri-build",
+ "tempfile",
  "zeroize",
  "zp-client",
  "zp-clipboard",

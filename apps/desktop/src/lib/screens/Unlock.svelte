@@ -1,5 +1,6 @@
 <script lang="ts">
   import { api, errorMessage, isCommandError } from "../api";
+  import ResetPassword from "../components/ResetPassword.svelte";
 
   let { onunlocked }: { onunlocked: () => void } = $props();
 
@@ -7,6 +8,7 @@
   let busy = $state(false);
   let error = $state("");
   let input: HTMLInputElement | undefined = $state();
+  let forgotten = $state(false);
 
   $effect(() => {
     input?.focus();
@@ -35,6 +37,11 @@
 </script>
 
 <main class="center">
+  {#if forgotten}
+  <div class="card panel">
+    <ResetPassword ondone={onunlocked} oncancel={() => (forgotten = false)} />
+  </div>
+  {:else}
   <form class="card panel" onsubmit={unlock}>
     <div class="logo" aria-hidden="true"></div>
     <h1>ZeroPass is locked</h1>
@@ -55,7 +62,11 @@
     <button class="button primary" type="submit" disabled={busy || password.length === 0}>
       {busy ? "Unlocking…" : "Unlock"}
     </button>
+    <button class="button ghost small" type="button" onclick={() => (forgotten = true)} disabled={busy}>
+      I forgot the master password
+    </button>
   </form>
+  {/if}
 </main>
 
 <style>

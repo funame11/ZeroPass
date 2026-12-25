@@ -10,6 +10,7 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 mod agents;
+mod backups;
 mod clipboard;
 mod commands;
 mod daemon;
@@ -17,6 +18,7 @@ mod devices;
 mod error;
 mod generator;
 mod items;
+mod recovery;
 mod transfer;
 mod updates;
 
@@ -70,6 +72,10 @@ pub(crate) struct AppState {
     pub(crate) sync_started: std::sync::Arc<std::sync::atomic::AtomicBool>,
     /// A file read for import, waiting for the user to confirm.
     pub(crate) pending_import: transfer::PendingImport,
+    /// Where backups go, and what was written there.
+    pub(crate) backups: backups::Backups,
+    /// A backup file chosen to look into or restore.
+    pub(crate) chosen_backup: recovery::ChosenBackup,
     /// The pairing this device offers, if any.
     pub(crate) pairing: devices::Pairing,
     /// The sign-in requests of AI agents, as last asked.
@@ -140,6 +146,8 @@ fn main() {
         }
     };
     let state = AppState {
+        backups: backups::Backups::of(&vault),
+        chosen_backup: recovery::ChosenBackup::default(),
         daemon: Daemon::new(vault, choice),
         started,
         startup_report: args.startup_time,
@@ -189,6 +197,15 @@ fn main() {
             transfer::import_confirm,
             transfer::import_cancel,
             transfer::export_vault,
+            recovery::recovery_status,
+            recovery::backup_choose_folder,
+            recovery::backup_stop,
+            recovery::backup_now,
+            recovery::backup_choose_file,
+            recovery::backup_open,
+            recovery::backup_restore,
+            recovery::backup_forget,
+            recovery::reset_master_password,
             agents::agent_requests,
             agents::agent_decide,
             agents::agent_outcome,
@@ -217,6 +234,7 @@ fn main() {
             let builder = end_to_end_port(builder);
             builder.build()?;
             agents::watch(app.handle().clone());
+            recovery::watch(app.handle().clone());
             Ok(())
         })
         .build(tauri::generate_context!());

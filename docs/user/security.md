@@ -48,7 +48,8 @@ ZeroPass uses only these established primitives and protocols, from widely used 
   - Android's Keystore keeps an HMAC key, in StrongBox or the TEE where the phone has one, usable only after the screen lock or a strong biometric. It is used the same way.
   - The code makes wrapping these keys with a password-derived key impossible: the domains are part of the key types.
 - **Each item** (a login, a note, a code, a passkey) is encrypted with a fresh random key each time it is written, which is in turn wrapped with its domain's vault key. The associated data binds every ciphertext to its vault, domain, item, version and writing device, so a ciphertext cannot be moved to another place in the vault without failing to decrypt ([crypto.md](../spec/crypto.md) §4, §9).
-- **The recovery key** is 256 random bits (written as 55 characters with a 16-bit check). It wraps each vault key separately through HKDF, in the vault file of the device where it was made.
+- **The recovery key** is 256 random bits (written as 55 characters with a 16-bit check). It wraps each vault key separately through HKDF. The wrapped keys, signed by the device that made the kit, are synced to the vault's other devices; the recovery key itself is never stored. If the device that made the kit is revoked, the kit is not used any more.
+- **Backups** are sealed to a public key derived from the recovery key ([backup.md](../spec/backup.md)). Making one needs no secret, so it works while the vault is locked. Whoever finds a backup sees its size and nothing else; whoever has the recovery key too can open everything in it, without Windows Hello. A backup does not prove who made it: someone who holds a revoked device could make one with false items, but not read one.
 - **Keys in memory** are wiped after use, and the long-lived ones are kept in memory pages locked out of the page file (as far as the OS allows).
 
 ### What the vault file shows without the keys

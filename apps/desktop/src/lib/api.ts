@@ -296,6 +296,133 @@ export const transfer = {
   export: (passphrase: string) => invoke<ExportResult>("export_vault", { passphrase }),
 };
 
+/** The recovery kit and the backups of the vault (ADR-0017). */
+export interface RecoveryStatus {
+  kit: {
+    created_ms: number;
+    device_name: string;
+    this_device: boolean;
+    /** Not if the device that made it was revoked. */
+    usable: boolean;
+  } | null;
+  /** A kit of an earlier version, which opens copies of this vault file only. */
+  earlier_kit: boolean;
+  /** Parts of the vault that the kit does not open. */
+  not_covered: DomainName[];
+  backup: {
+    folder: string | null;
+    /** Whether the folder can be reached now: a drive may be unplugged. */
+    there: boolean;
+    last_ms: number | null;
+    up_to_date: boolean;
+    /** The last good backup is more than 30 days old, or there is none. */
+    overdue: boolean;
+  };
+}
+
+/** What a backup file holds. */
+export interface BackupContents {
+  vault_id: string;
+  created_ms: number;
+  device_name: string;
+  domains: { name: DomainName; items: number; unreadable: number; newer: number }[];
+}
+
+export const recovery = {
+  status: () => invoke<RecoveryStatus>("recovery_status"),
+  /** `null` if the dialog was closed. */
+  chooseFolder: () => invoke<RecoveryStatus | null>("backup_choose_folder"),
+  stop: () => invoke<RecoveryStatus>("backup_stop"),
+  backUp: () =>
+    invoke<{ path: string; left_out: number; recovery: RecoveryStatus }>("backup_now"),
+  /** The name of the file chosen to be opened; `null` if the dialog was closed. */
+  chooseFile: () => invoke<string | null>("backup_choose_file"),
+  /** Opens the chosen file and tells what it holds. Restores nothing. */
+  open: (key: string) => invoke<BackupContents>("backup_open", { key }),
+  /** Starts the vault anew here from the chosen file. */
+  restore: (key: string, password: string, name: string, withoutHardware = false) =>
+    invoke<Status>("backup_restore", { key, password, name, withoutHardware }),
+  forget: () => invoke<void>("backup_forget"),
+  /** A new master password with the recovery key; nothing else changes. */
+  resetPassword: (key: string, password: string) =>
+    invoke<Status>("reset_master_password", { key, password }),
+};
+
+/** The parts of the vault, as the user knows them. */
+export const DOMAIN_WORDS: Record<DomainName, string> = {
+  password: "Logins and secure notes",
+  totp: "One-time codes",
+  passkey: "Passkeys",
+};
+
+/** `1 item`, `2 items`. */
+export function countWords(count: number, what: string): string {
+  return `${count} ${what}${count === 1 ? "" : "s"}`;
+}
+
+/** A time as this computer writes it. */
+export function dateTime(ms: number): string {
+  return new Date(ms).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+}
+
+/** What the user has to do so that the vault can be recovered; "" if nothing. */
+export function recoveryAdvice(status: RecoveryStatus): string {
+  if (status.kit === null) {
+    return status.earlier_kit
+      ? "Your recovery kit is of an earlier version of ZeroPass and cannot open backups. Make a new one."
+      : "This vault has no recovery kit yet. Without one, a forgotten master password or a lost device can mean that the vault is lost.";
+  }
+  if (!status.kit.usable) {
+    return `The device that made the recovery kit (${status.kit.device_name}) was removed from the vault, so the kit is not used any more. Make a new one.`;
+  }
+  if (status.not_covered.length > 0) {
+    const parts = status.not_covered.map((name) => DOMAIN_WORDS[name].toLowerCase()).join(" and ");
+    return `The recovery kit does not cover your ${parts}. Make a new one.`;
+  }
+  if (status.backup.overdue) {
+    return status.backup.last_ms === null
+      ? "No backup has been made in the folder you chose yet."
+      : `The last backup is from ${dateTime(status.backup.last_ms)}. Plug in its drive, or choose another folder.`;
+  }
+  return "";
+}
+
+/** Two different groups of a recovery key to ask for. */
+export function pickGroups(key: string): [number, number] {
+  const count = key.trim().split("-").length;
+  const random = crypto.getRandomValues(new Uint32Array(2));
+  const first = (random[0] ?? 0) % count;
+  const second = (first + 1 + ((random[1] ?? 0) % (count - 1))) % count;
+  return first < second ? [first, second] : [second, first];
+}
+
+/** As a recovery key is read: any case, O for 0, I and L for 1. */
+function normalGroup(text: string): string {
+  return text
+    .toUpperCase()
+    .replace(/[\s-]/g, "")
+    .replace(/O/g, "0")
+    .replace(/[IL]/g, "1");
+}
+
+/** Whether `typed` are the groups `asked` for of `key`. */
+export function groupsMatch(key: string, asked: [number, number], typed: [string, string]): boolean {
+  const groups = key.trim().split("-").map(normalGroup);
+  return asked.every((group, index) => groups[group] === normalGroup(typed[index] ?? ""));
+}
+
+/** Why a backup could not be opened or restored. */
+export function openBackupError(error: unknown): string {
+  if (isCommandError(error)) {
+    if (error.code === "BackupNotOpened") {
+      return "This recovery key does not open this backup. A backup opens with the recovery key that was valid when it was made. If the key is right, the file is damaged: try another one.";
+    }
+    if (error.code === "NotABackup") return "That file is not a ZeroPass backup.";
+    if (error.code === "UserCancelled") return "Windows Hello was cancelled. Nothing was restored.";
+  }
+  return errorMessage(error);
+}
+
 /** The state of a sign-in request of an AI agent (docs/spec/broker.md §5.1). */
 export type AgentState =
   | "pending"

@@ -5,7 +5,7 @@ This guide is for ZeroPass's first beta. Screens and commands may still change.
 ## How ZeroPass works
 
 - **Your vault** is one file on each of your devices. On Windows it is `%LOCALAPPDATA%\ZeroPass\Vault\vault.zpvault`. Everything in it is encrypted.
-- **Your master password** opens your logins and secure notes. Each device has its own master password. Nobody can reset it, so make a recovery kit on a computer ([Backup and recovery](recovery.md)).
+- **Your master password** opens your logins and secure notes. Each device has its own master password. Only a recovery key can replace a forgotten one, so make a recovery kit on a computer ([Backup and recovery](recovery.md)).
 - **Windows Hello** (on a phone: its screen lock or biometrics) opens your one-time codes and passkeys, and asks you to confirm every time it does. The master password alone cannot open them: someone who learns it still does not get your one-time codes or passkeys.
 - **Your devices sync directly** with each other when they are on the same local network (the same subnet) or within Bluetooth range. Nothing goes over the internet. The part of ZeroPass that holds your keys runs without network access.
 - **ZeroPass locks by itself**: logins and notes after 5 minutes without use, one-time codes and passkeys after 1 minute.
@@ -52,11 +52,11 @@ Beta releases are not code-signed yet, so Windows may warn about them: SmartScre
 1. Open ZeroPass from the Start menu.
 2. Under **Create your vault**, choose a master password of at least 12 characters. A few unrelated words are easier to remember than a short password. Choose **Create vault**; Windows Hello asks you to confirm, up to twice (once for your one-time codes, once for your passkeys).
 3. If Windows Hello is not set up, ZeroPass says so. Set up a PIN and choose **Create vault** again, or choose **Create without Windows Hello**: you can add one-time codes and passkeys on this PC later (it offers **Set up one-time codes on this PC** once Windows Hello is set up).
-4. Make a recovery kit right away: **Settings > Recovery kit > Make a recovery kit**. Write the recovery key down on paper and choose **I have written it down**. Then back up the vault file ([Backup and recovery](recovery.md)). ZeroPass shows a reminder until a recovery kit exists.
+4. Make a recovery kit right away: **Settings > Recovery kit > Make a recovery kit**. Write the recovery key down on paper, choose **I have written it down** and enter the two groups it asks for. Then choose a folder on another drive under **Settings > Backups** ([Backup and recovery](recovery.md)). ZeroPass shows a reminder until a recovery kit exists.
 
 To move your passwords in, use **Settings > Import**: exports of Chrome, Edge, Firefox, Bitwarden (JSON or CSV), 1Password (CSV) or ZeroPass. Such files (except ZeroPass's own) hold your passwords in the clear: delete them once the import is done.
 
-The command line can do all of this too: `zp-cli init`, `zp-cli recovery-kit`, `zp-cli import <file>` (`zp-cli --help` lists every command).
+The command line can do all of this too: `zp-cli init`, `zp-cli recovery-kit`, `zp-cli backup <file>`, `zp-cli import <file>` (`zp-cli --help` lists every command).
 
 ## Using the vault
 
