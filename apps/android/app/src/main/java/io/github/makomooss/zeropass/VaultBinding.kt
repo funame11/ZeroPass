@@ -19,19 +19,31 @@ import uniffi.zp_ffi.VaultConnector
  */
 class VaultBinding(private val context: Context) : VaultConnector {
     @Volatile private var service: IVaultService? = null
-    @Volatile private var bound = CountDownLatch(1)
+    private val bound = CountDownLatch(1)
+
+    /**
+     * The vault process died, and with it the keys and what it was told of the
+     * vault. This binding is over: [Vault] makes a new one.
+     */
+    @Volatile var lost = false
+        private set
 
     private val connection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName, binder: IBinder) {
-            service = IVaultService.Stub.asInterface(binder)
+            // Not the process Android starts in place of one that died: it
+            // knows no vault.
+            if (!lost) service = IVaultService.Stub.asInterface(binder)
             bound.countDown()
         }
 
-        override fun onServiceDisconnected(name: ComponentName) {
-            // The vault process died (and with it the keys); Android starts a
-            // new one, which knows no vault until the image host attaches.
+        override fun onServiceDisconnected(name: ComponentName) = lose()
+
+        override fun onBindingDied(name: ComponentName) = lose()
+
+        private fun lose() {
+            lost = true
             service = null
-            bound = CountDownLatch(1)
+            bound.countDown()
         }
     }
 

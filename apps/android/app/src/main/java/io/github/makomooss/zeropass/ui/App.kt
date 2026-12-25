@@ -35,6 +35,7 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -184,8 +185,8 @@ fun Lines(lines: List<String>) {
 @Composable
 private fun StartScreen(model: VaultModel, scan: Scanner) {
     var joining by rememberSaveable { mutableStateOf(false) }
-    var password by rememberSaveable { mutableStateOf("") }
-    var repeated by rememberSaveable { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var repeated by remember { mutableStateOf("") }
     var name by rememberSaveable { mutableStateOf(VaultModel.defaultName) }
     Page {
         Text(
@@ -225,7 +226,7 @@ private fun StartScreen(model: VaultModel, scan: Scanner) {
 
 @Composable
 private fun UnlockScreen(model: VaultModel) {
-    var password by rememberSaveable { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
     Page {
         Text("Locked", style = MaterialTheme.typography.headlineSmall)
         SecretField(password, { password = it }, "Master password", "unlock-password")

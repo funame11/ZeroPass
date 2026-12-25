@@ -14,6 +14,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -53,7 +54,7 @@ fun CodesTab(model: VaultModel, scan: Scanner) {
     val context = LocalContext.current
     val codes = model.state.codes
     var adding by rememberSaveable { mutableStateOf(false) }
-    var secret by rememberSaveable { mutableStateOf("") }
+    var secret by remember { mutableStateOf("") }
     var issuer by rememberSaveable { mutableStateOf("") }
     var account by rememberSaveable { mutableStateOf("") }
     Page {
@@ -183,9 +184,9 @@ fun DevicesTab(model: VaultModel) {
 fun SettingsTab(model: VaultModel) {
     val context = LocalContext.current
     val state = model.state
-    var current by rememberSaveable { mutableStateOf("") }
-    var new by rememberSaveable { mutableStateOf("") }
-    var repeated by rememberSaveable { mutableStateOf("") }
+    var current by remember { mutableStateOf("") }
+    var new by remember { mutableStateOf("") }
+    var repeated by remember { mutableStateOf("") }
     Page {
         Text("Settings", style = MaterialTheme.typography.headlineSmall)
         Button(onClick = model::lock, modifier = Modifier.testTag("lock")) { Text("Lock now") }
