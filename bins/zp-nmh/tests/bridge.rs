@@ -14,6 +14,10 @@ use serde_json::{Value, json};
 const PASSWORD: &str = "correct horse battery staple";
 /// The development key store stands in for Windows Hello.
 const SOFT: &str = "--insecure-software-keystore";
+/// macOS does not tell the daemon which program is at the other end yet: the
+/// bridge counts as the user interface, and as the program the user confirmed
+/// (docs/spec/ipc.md §3.3, §17.1).
+const TELLS_PROGRAMS_APART: bool = !cfg!(target_os = "macos");
 const CHROME: &str = "chrome-extension://gehobienihkbhglhnibeobdkgeinamdn/";
 
 fn dir() -> PathBuf {
@@ -161,6 +165,9 @@ impl Bridge {
 
     /// Has the user confirm this browser; the development key store agrees.
     fn confirm(&mut self) {
+        if !TELLS_PROGRAMS_APART {
+            return;
+        }
         let checked = self.ask(json!({ "type": "check" }));
         self.token = checked["token"].as_str().unwrap().to_owned();
     }
@@ -292,19 +299,21 @@ fn the_extension_gets_only_the_logins_of_the_page() {
         assert_eq!(none["logins"], json!([]), "{origin}: {none}");
     }
 
-    // Without the token of a browser the user confirmed: no password.
-    let fill = json!({ "type": "fill", "origin": "https://bank.example.com", "item": bank });
-    assert_eq!(error_code(&bridge.ask(fill.clone())), "CheckNeeded");
-    bridge.token = "AAAA".to_owned();
-    assert_eq!(error_code(&bridge.ask(fill.clone())), "CheckNeeded");
-    // Confirmed: for this process and, with the token, for the next.
-    bridge.confirm();
-    assert_eq!(bridge.ask(fill.clone())["ok"], json!(true));
-    let token = bridge.token.clone();
-    drop(bridge);
-    let mut bridge = Bridge::start(&vault, &[CHROME]);
-    assert_eq!(error_code(&bridge.ask(fill)), "CheckNeeded");
-    bridge.token = token;
+    if TELLS_PROGRAMS_APART {
+        // Without the token of a browser the user confirmed: no password.
+        let fill = json!({ "type": "fill", "origin": "https://bank.example.com", "item": bank });
+        assert_eq!(error_code(&bridge.ask(fill.clone())), "CheckNeeded");
+        bridge.token = "AAAA".to_owned();
+        assert_eq!(error_code(&bridge.ask(fill.clone())), "CheckNeeded");
+        // Confirmed: for this process and, with the token, for the next.
+        bridge.confirm();
+        assert_eq!(bridge.ask(fill.clone())["ok"], json!(true));
+        let token = bridge.token.clone();
+        drop(bridge);
+        bridge = Bridge::start(&vault, &[CHROME]);
+        assert_eq!(error_code(&bridge.ask(fill)), "CheckNeeded");
+        bridge.token = token;
+    }
 
     // The password of the page's login, and only for its page.
     let filled =
@@ -332,6 +341,10 @@ fn the_extension_gets_only_the_logins_of_the_page() {
 /// Without a hardware key store the ZeroPass application asks for the master
 /// password; until then the bridge has a ticket, and no password.
 #[test]
+#[cfg_attr(
+    target_os = "macos",
+    ignore = "macOS cannot tell programs apart yet (docs/spec/ipc.md §17.1)"
+)]
 fn without_a_key_store_the_extension_waits_for_the_application() {
     others_are_built();
     let temp = tempfile::tempdir().unwrap();

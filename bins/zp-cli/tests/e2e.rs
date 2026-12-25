@@ -401,6 +401,10 @@ fn without_a_hardware_key_store_the_totp_domain_is_unavailable() {
 /// An AI agent with a shell, while the vault is open (threat model §5.8): each
 /// command is a program of its own, which the user has not confirmed.
 #[test]
+#[cfg_attr(
+    target_os = "macos",
+    ignore = "macOS cannot tell programs apart yet (docs/spec/ipc.md §17.1)"
+)]
 fn an_open_vault_gives_a_command_no_secret_without_the_user() {
     let cli = Cli::new();
     let ok = |args: &[&str], input: &[&str]| {
