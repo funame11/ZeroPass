@@ -29,6 +29,21 @@ object Vault {
         return VaultClient.open(binding, file(app).path, KeystoreKeyStore(app)).also { client = it }
     }
 
+    /** One at a time: each ends by letting the vault process go. */
+    private val background = Any()
+
+    /**
+     * Runs [work] with the vault while nobody may be looking; afterwards the
+     * vault process goes, keys and all, unless the app is on screen.
+     */
+    fun <T> inBackground(context: Context, work: (VaultClient) -> T): T = synchronized(background) {
+        try {
+            work(client(context))
+        } finally {
+            if (Prompts.foreground == null) close()
+        }
+    }
+
     /** Closes the vault: the vault process wipes its keys and ends. */
     @Synchronized
     fun close() {

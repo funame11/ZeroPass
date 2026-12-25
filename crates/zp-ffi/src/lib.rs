@@ -20,8 +20,9 @@ mod nearby;
 mod pages;
 
 pub use client::{
-    AgentRequestInfo, AgentState, DeviceInfo, DeviceState, DomainState, HardwareError, ItemContent,
-    ItemKind, ItemList, ItemSummary, PlatformKeyStore, TotpCode, VaultClient, VaultConnector,
+    AgentRequestInfo, AgentState, BackupContents, BackupDomain, BackupFile, DeviceInfo,
+    DeviceState, DomainState, HardwareError, ItemContent, ItemKind, ItemList, ItemSummary,
+    PlatformKeyStore, RecoveryInfo, RecoveryKitInfo, TotpCode, VaultClient, VaultConnector,
     VaultStatus,
 };
 pub use engine::serve_vault_connection;

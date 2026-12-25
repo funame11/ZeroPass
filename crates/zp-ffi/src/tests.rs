@@ -484,6 +484,113 @@ fn a_phone_makes_its_own_vault() {
 }
 
 #[test]
+fn a_phone_comes_back_from_a_backup_and_the_paper() {
+    let dir = tempfile::tempdir().unwrap();
+    let client = phone(
+        &dir.path().join("vault.zpvault"),
+        Some(FakeKeyStore::new(1)),
+    );
+    client
+        .create(PHONE_PASSWORD.into(), "Old phone".into(), false)
+        .unwrap();
+    let info = client.recovery_status().unwrap();
+    assert!(info.kit.is_none() && info.backup_state.is_empty());
+    assert_eq!(
+        problem(client.make_backup().unwrap_err()),
+        Problem::NoRecoveryKit
+    );
+
+    client
+        .add_note("Wi-Fi".into(), "the door code is 1234".into())
+        .unwrap();
+    client.unlock(Domain::Totp).unwrap();
+    client
+        .add_totp(
+            "otpauth://totp/Shop:me?secret=JBSWY3DPEHPK3PXP&issuer=Shop".into(),
+            None,
+        )
+        .unwrap();
+    client.unlock(Domain::Passkey).unwrap();
+    let key = client.create_recovery_kit(false).unwrap();
+    client.lock(None).unwrap();
+
+    // Locked, as when the daily backup is made.
+    let info = client.recovery_status().unwrap();
+    let kit = info.kit.unwrap();
+    assert!(kit.usable && kit.this_device);
+    assert_eq!(kit.device_name, "Old phone");
+    let backup = client.make_backup().unwrap();
+    assert_eq!(backup.state, info.backup_state);
+    assert_eq!(backup.left_out, 0);
+    assert!(!contains(&backup.file, b"door code"));
+
+    // A new phone.
+    let store = FakeKeyStore::new(2);
+    let new = phone(&dir.path().join("new.zpvault"), Some(store.clone()));
+    let contents = new.open_backup(backup.file.clone(), key.clone()).unwrap();
+    assert_eq!(contents.device_name, "Old phone");
+    let count = |domain| {
+        let entry = contents.domains.iter().find(|entry| entry.domain == domain);
+        entry.unwrap().items
+    };
+    assert_eq!((count(Domain::Password), count(Domain::Totp)), (1, 1));
+    assert!(!new.status().unwrap().exists);
+    let restore = |key: &str| {
+        new.restore_backup(
+            backup.file.clone(),
+            key.into(),
+            "a new password for the phone".into(),
+            "New phone".into(),
+            false,
+        )
+    };
+    let other_key = {
+        let other = phone(&dir.path().join("other.zpvault"), None);
+        other
+            .create(PHONE_PASSWORD.into(), "Other".into(), true)
+            .unwrap();
+        other.create_recovery_kit(false).unwrap()
+    };
+    assert_eq!(
+        problem(restore(&other_key).unwrap_err()),
+        Problem::BackupNotOpened
+    );
+    assert!(!new.status().unwrap().exists);
+    store.available.store(false, Ordering::SeqCst);
+    assert_eq!(
+        problem(restore(&key).unwrap_err()),
+        Problem::HardwareUnavailable
+    );
+    store.available.store(true, Ordering::SeqCst);
+    assert!(restore(&key).unwrap().exists);
+    new.unlock_password("a new password for the phone".into())
+        .unwrap();
+    assert_eq!(
+        new.list(Domain::Password, String::new())
+            .unwrap()
+            .items
+            .len(),
+        1
+    );
+    new.unlock(Domain::Totp).unwrap();
+    assert_eq!(
+        new.list(Domain::Totp, String::new()).unwrap().items.len(),
+        1
+    );
+
+    // The same paper, for a forgotten master password too.
+    new.lock(None).unwrap();
+    new.reset_master_password(key, "yet another password".into())
+        .unwrap();
+    new.lock(None).unwrap();
+    new.unlock_password("yet another password".into()).unwrap();
+    assert_eq!(
+        problem(new.open_backup(vec![1, 2, 3], other_key).unwrap_err()),
+        Problem::NotABackup
+    );
+}
+
+#[test]
 fn a_damaged_file_is_not_taken_for_a_vault() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("vault.zpvault");

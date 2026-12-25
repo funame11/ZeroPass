@@ -9,6 +9,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import io.github.makomooss.zeropass.BackupState
+import io.github.makomooss.zeropass.BackupWorker
+import io.github.makomooss.zeropass.Backups
 import io.github.makomooss.zeropass.Nearby
 import io.github.makomooss.zeropass.Prompts
 import io.github.makomooss.zeropass.SyncRecord
@@ -21,6 +24,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import uniffi.zp_ffi.AgentRequestInfo
+import uniffi.zp_ffi.BackupContents
 import uniffi.zp_ffi.DeviceInfo
 import uniffi.zp_ffi.Domain
 import uniffi.zp_ffi.DomainState
@@ -29,6 +33,7 @@ import uniffi.zp_ffi.ItemKind
 import uniffi.zp_ffi.ItemList
 import uniffi.zp_ffi.ItemSummary
 import uniffi.zp_ffi.Problem
+import uniffi.zp_ffi.RecoveryInfo
 import uniffi.zp_ffi.VaultClient
 import uniffi.zp_ffi.VaultStatus
 import uniffi.zp_ffi.ZpException
@@ -52,6 +57,15 @@ data class Draft(
     val urls: String = "",
     val notes: String = "",
 )
+
+/** Whether and how the vault could be recovered. */
+data class Recovery(val info: RecoveryInfo, val backup: BackupState)
+
+/** A recovery key just made, and the two groups of it asked for, once it is written down. */
+class NewKit(val key: String, val asked: Pair<Int, Int>? = null)
+
+/** A backup file the user chose; [key] opened it, and [contents] is what it holds. */
+class ChosenBackup(val name: String, val file: ByteArray, val key: String = "", val contents: BackupContents? = null)
 
 /** A question for the user before going on. */
 data class Question(val text: String, val yes: String, val onYes: () -> Unit)
@@ -82,6 +96,11 @@ data class UiState(
     val agents: List<AgentRequestInfo>? = null,
     /** When [agents] was read. */
     val agentsAt: Long = 0L,
+    /** `null` until known. */
+    val recovery: Recovery? = null,
+    /** Shown over everything else, once. */
+    val kit: NewKit? = null,
+    val chosen: ChosenBackup? = null,
 ) {
     fun domain(domain: Domain): DomainState? = status?.domains?.firstOrNull { it.domain == domain }
     val unlocked: Boolean get() = domain(Domain.PASSWORD)?.unlocked == true
@@ -129,6 +148,11 @@ class VaultModel(application: Application) : AndroidViewModel(application) {
             Problem.CANCELLED -> "Not confirmed."
             Problem.HARDWARE_UNAVAILABLE -> "This phone cannot protect one-time codes and passkeys: ${error.detail}"
             Problem.LOCKED -> "Locked again; unlock and try once more."
+            Problem.WRONG_RECOVERY_KEY -> "That recovery key does not belong to this vault's latest recovery kit."
+            Problem.NO_RECOVERY_KIT -> "This vault has no recovery kit. If another device of the vault still opens, set this phone up again from it."
+            Problem.NOT_A_BACKUP -> "That file is not a ZeroPass backup."
+            Problem.BACKUP_NOT_OPENED ->
+                "This recovery key does not open this backup. A backup opens with the recovery key that was valid when it was made. If the key is right, the file is damaged: try another one."
             else -> error.detail.replaceFirstChar { it.uppercase() }
         }
         else -> error.message ?: error.javaClass.simpleName
@@ -173,8 +197,11 @@ class VaultModel(application: Application) : AndroidViewModel(application) {
             if (!unlocked) {
                 // Locked (perhaps by the vault process): forget what was shown.
                 state = state.copy(items = null, open = null, draft = null, codes = null, passkeys = null, agents = null)
+                // Without a vault, the backup is there to be restored.
+                if (status.exists) state = state.copy(chosen = null)
             } else if (!wasUnlocked || state.items == null) {
                 loadItems()
+                loadRecovery()
             }
             if (state.codes != null && state.domain(Domain.TOTP)?.unlocked != true) state = state.copy(codes = null)
             if (state.passkeys != null && state.domain(Domain.PASSKEY)?.unlocked != true) state = state.copy(passkeys = null)
@@ -189,6 +216,7 @@ class VaultModel(application: Application) : AndroidViewModel(application) {
         if (state.unlocked) {
             loadItems()
             loadDevices()
+            loadRecovery()
         }
         if (System.currentTimeMillis() - SyncRecord.lastAt(app) > FOREGROUND_SYNC_MILLIS) quietSync()
         polling?.cancel()
@@ -225,11 +253,14 @@ class VaultModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun select(tab: Tab) {
-        state = state.copy(tab = tab, open = null, draft = null, agents = null)
+        state = state.copy(tab = tab, open = null, draft = null, agents = null, chosen = null)
         when (tab) {
-            // The settings say whether other devices hold the vault too.
-            Tab.DEVICES, Tab.SETTINGS -> loadDevices()
-            Tab.VAULT -> loadItems()
+            Tab.DEVICES -> loadDevices()
+            Tab.SETTINGS -> loadRecovery()
+            Tab.VAULT -> {
+                loadItems()
+                loadRecovery()
+            }
             else -> {}
         }
     }
@@ -661,6 +692,171 @@ class VaultModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    // --- Recovery (docs/spec/android.md §7) -----------------------------------
+
+    private fun readRecovery(client: VaultClient): Recovery {
+        val info = client.recoveryStatus()
+        return Recovery(info, Backups.state(app, client.status().vaultId, info.backupState))
+    }
+
+    private fun loadRecovery() {
+        viewModelScope.launch {
+            try {
+                val recovery = withContext(Dispatchers.IO) { readRecovery(vault()) }
+                state = state.copy(recovery = recovery)
+            } catch (error: Exception) {
+                Log.w(TAG, "recovery", error)
+            }
+        }
+    }
+
+    /** Makes a recovery kit: its key is shown once, whatever happens to the vault. */
+    fun createKit(replace: Boolean) {
+        run("Making a recovery kit") {
+            Prompts.reason = "Make a recovery kit"
+            val client = vault()
+            unlockEveryDomain(client)
+            val key = client.createRecoveryKit(replace)
+            update { it.copy(kit = NewKit(key)) }
+            changed()
+        }
+    }
+
+    fun kitWrittenDown() {
+        val kit = state.kit ?: return
+        state = state.copy(kit = NewKit(kit.key, RecoveryKey.pickGroups(kit.key)))
+    }
+
+    fun showKitAgain() {
+        val kit = state.kit ?: return
+        state = state.copy(kit = NewKit(kit.key))
+    }
+
+    fun discardKit() {
+        state = state.copy(kit = null)
+        loadRecovery()
+    }
+
+    fun confirmKit(first: String, second: String) {
+        val kit = state.kit ?: return
+        val asked = kit.asked ?: return
+        if (!RecoveryKey.matches(kit.key, asked, first to second)) {
+            state = state.copy(message = "That is not what the recovery key says. Look at it again and correct the paper.")
+            return
+        }
+        state = state.copy(kit = null)
+        run("Looking after the backups") {
+            // The earlier backups open with the earlier key only.
+            val failed = try {
+                if (Backups.chosen(app)) Backups.write(app, vault())
+                ""
+            } catch (error: Exception) {
+                Log.w(TAG, "backup", error)
+                "\n\nNo new backup could be made (${describe(error)}): make one soon, the earlier ones open with the earlier key only."
+            }
+            val recovery = readRecovery(vault())
+            update {
+                it.copy(
+                    recovery = recovery,
+                    message = "The recovery key on your paper is right. If you had an earlier one, it no longer works for new backups: destroy that paper.$failed",
+                )
+            }
+        }
+    }
+
+    /** Sends backups to the folder the user picked, and makes the first one. */
+    fun chooseBackupFolder(folder: Uri) {
+        run("Backing up") {
+            Backups.choose(app, folder)
+            writeBackup()
+        }
+    }
+
+    fun backUp() {
+        run("Backing up") { writeBackup() }
+    }
+
+    private suspend fun writeBackup() {
+        try {
+            val leftOut = Backups.write(app, vault())
+            val more = if (leftOut == 0u) "" else " $leftOut change(s) are not in it yet: open Codes and Passkeys once, then back up again."
+            update { it.copy(message = "Backed up.$more") }
+        } finally {
+            val recovery = readRecovery(vault())
+            update { it.copy(recovery = recovery) }
+        }
+    }
+
+    fun stopBackups() {
+        run("Stopping backups") {
+            Backups.choose(app, null)
+            val recovery = readRecovery(vault())
+            update { it.copy(recovery = recovery) }
+        }
+    }
+
+    /** Reads the backup file the user picked, to look into it or restore it. */
+    fun chooseBackup(file: Uri) {
+        run("Reading the file") {
+            val chosen = ChosenBackup(Backups.nameOf(app, file) ?: "the file you chose", Backups.read(app, file))
+            update { it.copy(chosen = chosen) }
+        }
+    }
+
+    fun forgetBackup() {
+        state = state.copy(chosen = null)
+    }
+
+    /** Opens the chosen backup and tells what it holds. Nothing is restored. */
+    fun openBackup(key: String) {
+        val chosen = state.chosen ?: return
+        run("Opening the backup") {
+            val contents = vault().openBackup(chosen.file, key)
+            update { it.copy(chosen = ChosenBackup(chosen.name, chosen.file, key, contents)) }
+        }
+    }
+
+    /** Starts the vault anew on this phone from the backup that was opened. */
+    fun restore(masterPassword: String, repeated: String, name: String, withoutHardware: Boolean = false) {
+        val chosen = state.chosen ?: return
+        if (masterPassword != repeated) {
+            state = state.copy(message = "The two passwords differ.")
+            return
+        }
+        run("Restoring", failed = { error ->
+            if (error.problem != Problem.HARDWARE_UNAVAILABLE || withoutHardware) return@run false
+            ask(
+                "${describe(error)}\n\nYou can set a screen lock first and restore then. Without it, only your logins and notes come back here. The rest stays in the backup file: keep it.",
+                "Restore without them",
+            ) { restore(masterPassword, repeated, name, withoutHardware = true) }
+            true
+        }) {
+            Prompts.reason = "Keep the one-time codes and passkeys on this phone"
+            vault().restoreBackup(chosen.file, chosen.key, masterPassword, name.trim(), withoutHardware)
+            SyncWorker.schedule(app)
+            update {
+                it.copy(
+                    tab = Tab.VAULT,
+                    chosen = null,
+                    recovery = null,
+                    message = "Restored. The recovery key on your paper stays good. Choose a folder for backups again in the settings.",
+                )
+            }
+        }
+    }
+
+    /** A new master password with the recovery key; nothing else changes. */
+    fun resetMasterPassword(key: String, masterPassword: String, repeated: String) {
+        if (masterPassword != repeated) {
+            state = state.copy(message = "The two passwords differ.")
+            return
+        }
+        run("Setting the master password") {
+            vault().resetMasterPassword(key, masterPassword)
+            update { it.copy(message = "The new master password is set.") }
+        }
+    }
+
     // --- Settings -----------------------------------------------------------------
 
     fun changeMasterPassword(current: String, new: String, repeated: String) {
@@ -675,12 +871,15 @@ class VaultModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun deleteVault() {
-        ask("Delete the vault on this phone? The other devices keep theirs; join again to get it back.", "Delete") {
+        ask("Delete the vault on this phone? It comes back only from another device of the vault, or from a backup and the recovery key.", "Delete") {
             run("Deleting the vault") {
                 Vault.close()
                 val file = Vault.file(app)
                 listOf("", ".tmp").forEach { java.io.File(file.path + it).delete() }
                 SyncWorker.schedule(app)
+                // The backups already made stay where they are.
+                Backups.choose(app, null)
+                BackupWorker.schedule(app)
                 update { UiState() }
             }
         }

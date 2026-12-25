@@ -106,8 +106,8 @@ Anyone who sees the code while it is valid can ask to join, which is why you con
 
 The app is not published yet. Developers can build it from source ([apps/android/README.md](../../apps/android/README.md), in Japanese); such a debug build leaves out some protections of a release build, for its automated tests (it allows screenshots, and `adb` can drive it). The app needs a screen lock: the screen lock or biometrics protect your one-time codes and passkeys, as Windows Hello does on a PC.
 
-- **Start**: **Join a vault from another device instead** ([More devices](#more-devices)), or **Create the vault**. A vault created on a phone cannot be backed up yet, and no other device can join it: if you have a computer, create the vault there.
-- **Tabs**: **Vault** (logins and notes), **Codes**, **Passkeys**, **Devices** and **Settings** (master password, **Lock now**, **Delete the vault on this phone**).
+- **Start**: **Join a vault from another device instead** ([More devices](#more-devices)), or **Create the vault**. No other device can join a vault that is on a phone only: if you have a computer, create the vault there. **Restore from a backup** brings a vault back ([Backup and recovery](recovery.md#restore-from-a-backup)).
+- **Tabs**: **Vault** (logins and notes), **Codes**, **Passkeys**, **Devices** and **Settings** (recovery kit, backups, master password, **Lock now**, **Delete the vault on this phone**).
 - **Filling in apps and websites**: in Android's settings, under **Passwords, passkeys & accounts** (the name varies by phone), choose ZeroPass. Android then offers your logins in sign-in forms; ZeroPass fills in a website's login only in browsers it knows (it checks them by their signing certificate), and an app's login only in the app it was saved for.
 - **Passkeys** (Android 14 or later): in the same settings, ZeroPass can create and use passkeys for websites in those browsers.
 - The app locks one-time codes and passkeys 10 seconds after you leave it. A release build hides itself from screenshots and the recent apps list.
