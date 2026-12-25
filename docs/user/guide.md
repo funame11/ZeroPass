@@ -5,7 +5,7 @@ This guide is for ZeroPass's first beta. Screens and commands may still change.
 ## How ZeroPass works
 
 - **Your vault** is one file on each of your devices. On Windows it is `%LOCALAPPDATA%\ZeroPass\Vault\vault.zpvault`. Everything in it is encrypted.
-- **Your master password** opens your logins and secure notes. Each device has its own master password. Nobody can reset it, so make a recovery kit ([Backup and recovery](recovery.md)).
+- **Your master password** opens your logins and secure notes. Each device has its own master password. Nobody can reset it, so make a recovery kit on a computer ([Backup and recovery](recovery.md)).
 - **Windows Hello** (on a phone: its screen lock or biometrics) opens your one-time codes and passkeys, and asks you to confirm every time it does. The master password alone cannot open them: someone who learns it still does not get your one-time codes or passkeys.
 - **Your devices sync directly** with each other when they are on the same local network (the same subnet) or within Bluetooth range. Nothing goes over the internet. The part of ZeroPass that holds your keys runs without network access.
 - **ZeroPass locks by itself**: logins and notes after 5 minutes without use, one-time codes and passkeys after 1 minute.
@@ -106,8 +106,8 @@ Anyone who sees the code while it is valid can ask to join, which is why you con
 
 The app is not published yet. Developers can build it from source ([apps/android/README.md](../../apps/android/README.md), in Japanese); such a debug build leaves out some protections of a release build, for its automated tests (it allows screenshots, and `adb` can drive it). The app needs a screen lock: the screen lock or biometrics protect your one-time codes and passkeys, as Windows Hello does on a PC.
 
-- **Start**: **Create the vault**, or **Join a vault from another device instead** ([More devices](#more-devices)).
-- **Tabs**: **Vault** (logins and notes), **Codes**, **Passkeys**, **Devices** and **Settings** (recovery kit, master password, **Lock now**, **Delete the vault on this phone**).
+- **Start**: **Join a vault from another device instead** ([More devices](#more-devices)), or **Create the vault**. A vault created on a phone cannot be backed up yet, and no other device can join it: if you have a computer, create the vault there.
+- **Tabs**: **Vault** (logins and notes), **Codes**, **Passkeys**, **Devices** and **Settings** (master password, **Lock now**, **Delete the vault on this phone**).
 - **Filling in apps and websites**: in Android's settings, under **Passwords, passkeys & accounts** (the name varies by phone), choose ZeroPass. Android then offers your logins in sign-in forms; ZeroPass fills in a website's login only in browsers it knows (it checks them by their signing certificate), and an app's login only in the app it was saved for.
 - **Passkeys** (Android 14 or later): in the same settings, ZeroPass can create and use passkeys for websites in those browsers.
 - The app locks one-time codes and passkeys 10 seconds after you leave it. A release build hides itself from screenshots and the recent apps list.

@@ -197,7 +197,7 @@ private fun StartScreen(model: VaultModel, scan: Scanner) {
             if (joining) {
                 "On the other device, choose “Add a device” to show a code. This phone gets its own master password."
             } else {
-                "The master password opens your logins on this phone. Nobody can reset it: keep it, and make a recovery kit."
+                "The master password opens your logins on this phone. Nobody can reset it. A vault made on a phone cannot be backed up yet, and no other device can join it. If you have a computer, create the vault there and join it from this phone."
             },
         )
         PlainField(name, { name = it }, "Name of this phone", "name")
