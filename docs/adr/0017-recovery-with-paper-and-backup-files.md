@@ -1,6 +1,6 @@
 # ADR-0017: 復旧は、紙の復旧鍵と、それでだけ開くバックアップファイルで行う
 
-- 状態: 採用（2026-12-26、所有者の承認）
+- 状態: 採用（2026-12-25、所有者の承認）
 - 日付: 2026-12-25
 - 関連: [ADR-0002](0002-key-hierarchy.md)、[ADR-0003](0003-sync-model.md)、[ADR-0011](0011-hardware-domains-later.md)、[ADR-0018](0018-user-check-for-secrets.md)、脅威モデル §6・§8 の 9・§9、`docs/spec/crypto.md` §8、`docs/spec/sync.md` §8、`docs/user/recovery.md`
 

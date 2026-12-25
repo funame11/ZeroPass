@@ -1,6 +1,6 @@
 # ADR-0018: 秘密を取り出すプログラムごとに、本人確認を求める
 
-- 状態: 採用（2026-12-26、所有者の承認）
+- 状態: 採用（2026-12-25、所有者の承認）
 - 日付: 2026-12-25
 - 関連: [ADR-0004](0004-process-architecture.md)、[ADR-0007](0007-domain-processes-and-key-agent.md)、[ADR-0014](0014-agent-requests-in-the-vault.md)、[ADR-0017](0017-recovery-with-paper-and-backup-files.md)、脅威モデル §5.6・§5.8・§8 の 6、`docs/spec/broker.md` §10 の 5、`docs/spec/extension.md` §10、`docs/spec/ipc.md` §3・§5
 
