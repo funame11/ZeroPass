@@ -29,8 +29,8 @@ ZeroPass の設計・仕様・判断の記録。実装はこれらに従い、�
 
 | 仕様 | 版 | 内容 | 実装 |
 |---|---|---|---|
-| [crypto.md](spec/crypto.md) | 1.1 | 鍵階層、エンベロープ、KDF、キースロット、ハードウェア鍵ストア、復旧鍵、アイテムの暗号化 | `crates/zp-crypto`、`crates/zp-vault`、`crates/zp-hwkey` |
-| [sync.md](spec/sync.md) | 1.2 | op、HLC、バージョンベクタ、マージ、端末レジストリ、同期セッション、鍵の更新 | `crates/zp-sync`、`crates/zp-vault` |
+| [crypto.md](spec/crypto.md) | 1.2 | 鍵階層、エンベロープ、KDF、キースロット、ハードウェア鍵ストア、復旧鍵、アイテムの暗号化 | `crates/zp-crypto`、`crates/zp-vault`、`crates/zp-hwkey` |
+| [sync.md](spec/sync.md) | 1.3 | op、HLC、バージョンベクタ、マージ、端末レジストリ、同期セッション、鍵の更新 | `crates/zp-sync`、`crates/zp-vault` |
 | [pairing.md](spec/pairing.md) | 1.2 | 端末の鍵、Noise（XXpsk3・IK）、QR コード、参加、鍵の受け渡し | `crates/zp-pairing`、`crates/zp-drive` |
 | [lan.md](spec/lan.md) | 1.0 | mDNS、匿名タグ、ローカルリンクへの限定 | `crates/zp-transport` |
 | [ble.md](spec/ble.md) | 1.1 | GATT、リンク、回転するタグ | `crates/zp-transport`、`apps/android` |
@@ -39,6 +39,7 @@ ZeroPass の設計・仕様・判断の記録。実装はこれらに従い、�
 | [extension.md](spec/extension.md) | 1.3 | ブラウザ拡張と拡張ブリッジ、オリジンの照合、保存の提案、TOTP、パスキー、AI のためのログイン | `apps/extension`、`bins/zp-nmh`、`crates/zp-origin` |
 | [passkey.md](spec/passkey.md) | 1.0 | パスキーの作成と署名、RP ID、Android | `crates/zp-passkey` |
 | [export.md](spec/export.md) | 1.1 | 暗号化エクスポートとインポート | `crates/zp-vault`、`crates/zp-import` |
+| [backup.md](spec/backup.md) | 1.0 | 復旧キット、バックアップファイル、復元 | `crates/zp-crypto`、`crates/zp-sync`、`crates/zp-vault` |
 | [broker.md](spec/broker.md) | 1.0 | Agent Broker（MCP）、承認、ZeroPass によるログイン、監査ログ | `bins/zp-broker`、`bins/zp-vaultd` |
 | [android.md](spec/android.md) | 1.3 | Android アプリ（分離プロセス、Keystore、同期、自動入力、Credential Manager） | `apps/android`、`crates/zp-ffi` |
 | [update.md](spec/update.md) | 1.4 | 配布と更新（Windows）: セットアップの exe、1 行のインストール、更新の情報と署名、更新の確認 | `bins/zp-setup`、`bins/zp-update`、`packaging/windows` |
