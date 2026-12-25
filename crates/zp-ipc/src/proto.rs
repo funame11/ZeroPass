@@ -198,6 +198,16 @@ pub enum ErrorCode {
     UnsupportedBackup = 30,
     /// The recovery key does not open the backup, or the file is damaged.
     BackupNotOpened = 31,
+    /// The user has to confirm that this program gets what it asks for
+    /// (`docs/spec/ipc.md` §17): start the key agent and ask again; the
+    /// browser extension asks with `BridgeCheck`.
+    CheckNeeded = 32,
+    /// As `CheckNeeded`, on a device without a hardware key store to ask:
+    /// `Check` with the master password first.
+    PasswordNeeded = 33,
+    /// The user turned down such a question a moment ago: nobody is asked
+    /// again yet.
+    CheckPaused = 34,
 }
 
 // ---------------------------------------------------------------------------
@@ -207,11 +217,11 @@ pub enum ErrorCode {
 /// One request from a client to the daemon.
 #[derive(Clone, PartialEq, Message)]
 pub struct Request {
-    /// The request. Tags 56–63, 67–79 and 107–111 are reserved
+    /// The request. Tags 56–63 and 67–79 are reserved
     /// (`docs/spec/ipc.md` §4.3).
     #[prost(
         oneof = "request::Body",
-        tags = "1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 48, 49, 50, 51, 52, 53, 54, 55, 64, 65, 66, 80, 81, 82, 83, 96, 97, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 112, 113, 114"
+        tags = "1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 48, 49, 50, 51, 52, 53, 54, 55, 64, 65, 66, 80, 81, 82, 83, 96, 97, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114"
     )]
     pub body: Option<request::Body>,
 }
@@ -425,6 +435,18 @@ pub mod request {
         /// Relay of the key agent, uplink: the answer to a `KeyAgentRequest`.
         #[prost(message, tag = "97")]
         KeyAgentReply(super::KeyAgentReply),
+        /// Confirms with the master password that this program gets what it
+        /// asks for (`docs/spec/ipc.md` §17).
+        #[prost(message, tag = "27")]
+        Check(super::Check),
+        /// Answers for the browser extension, which waits for the user to
+        /// confirm with the master password.
+        #[prost(message, tag = "28")]
+        BridgeAdmit(super::BridgeAdmit),
+        /// Extension bridge: shows the token that the user confirmed for
+        /// this browser, or asks for one.
+        #[prost(message, tag = "111")]
+        BridgeCheck(super::BridgeCheck),
         /// The vault process of the Android app: offers to store its vault
         /// file (`docs/spec/ipc.md` §14.2). Starts a relay.
         #[prost(message, tag = "112")]
@@ -936,6 +958,11 @@ pub struct KeyAgentSign {
     /// challenge as the context): only the process that asked can open it.
     #[prost(bytes = "vec", tag = "2")]
     pub reply_key: Vec<u8>,
+    /// What the user is about to confirm, in the daemon's words: shown before
+    /// the store's own prompt, which has no room for it. Empty: only the
+    /// store's prompt.
+    #[prost(string, tag = "3")]
+    pub notice: String,
 }
 
 /// The key agent's answer to a [`KeyAgentRequest`].
@@ -1093,7 +1120,7 @@ pub struct Response {
     /// The response.
     #[prost(
         oneof = "response::Body",
-        tags = "1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40"
+        tags = "1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41"
     )]
     pub body: Option<response::Body>,
 }
@@ -1231,6 +1258,9 @@ pub mod response {
         /// Answer to `OpenBackup`.
         #[prost(message, tag = "40")]
         BackupContents(super::BackupContents),
+        /// Answer to `BridgeCheck`.
+        #[prost(message, tag = "41")]
+        BridgeChecked(super::BridgeChecked),
     }
 }
 
@@ -1315,6 +1345,67 @@ pub struct StatusReply {
     /// approve them, or to unlock the vault.
     #[prost(bool, tag = "8")]
     pub agent_approver: bool,
+    /// Whether the browser extension waits for the user to confirm it with
+    /// the master password ([`BridgeAdmit`]).
+    #[prost(bool, tag = "9")]
+    pub bridge_waits: bool,
+}
+
+/// UI: confirms with the master password that this program, for as long as
+/// it runs and the password domain stays unlocked, gets the secrets it asks
+/// for; and that it may do one thing that needs confirming every time, within
+/// two minutes. For a device without a hardware key store.
+#[derive(Clone, PartialEq, Message, Zeroize, ZeroizeOnDrop)]
+#[prost(skip_debug)]
+pub struct Check {
+    /// The master password.
+    #[prost(string, tag = "1")]
+    pub master_password: String,
+}
+
+/// UI: answers for the browser extension that waits
+/// ([`StatusReply::bridge_waits`]).
+#[derive(Clone, PartialEq, Message, Zeroize, ZeroizeOnDrop)]
+#[prost(skip_debug)]
+pub struct BridgeAdmit {
+    /// Let it in, or not.
+    #[prost(bool, tag = "1")]
+    pub admit: bool,
+    /// The master password, to let it in.
+    #[prost(string, tag = "2")]
+    pub master_password: String,
+}
+
+/// Extension bridge: every request for a secret needs a token that the user
+/// confirmed for this browser (`docs/spec/extension.md` §13).
+#[derive(Clone, PartialEq, Message, Zeroize, ZeroizeOnDrop)]
+#[prost(skip_debug)]
+pub struct BridgeCheck {
+    /// The token, if the extension has one: it then holds for this bridge
+    /// process.
+    #[prost(bytes = "vec", tag = "1")]
+    pub token: Vec<u8>,
+    /// Whether to ask the user if the token does not hold (any more).
+    #[prost(bool, tag = "2")]
+    pub ask: bool,
+    /// What an earlier answer gave to come back with, once the user confirmed
+    /// in the ZeroPass application.
+    #[prost(bytes = "vec", tag = "3")]
+    pub ticket: Vec<u8>,
+}
+
+/// Answer to [`BridgeCheck`].
+#[derive(Clone, PartialEq, Message, Zeroize, ZeroizeOnDrop)]
+#[prost(skip_debug)]
+pub struct BridgeChecked {
+    /// The new token; empty if the one shown holds, or if the user is still
+    /// to confirm.
+    #[prost(bytes = "vec", tag = "1")]
+    pub token: Vec<u8>,
+    /// Not empty: the user confirms in the ZeroPass application; come back
+    /// with this.
+    #[prost(bytes = "vec", tag = "2")]
+    pub ticket: Vec<u8>,
 }
 
 /// The state of one key domain.
@@ -2472,6 +2563,10 @@ redacted_debug!(
     ImportExport,
     RecoveryKit,
     AgentDecide,
+    Check,
+    BridgeAdmit,
+    BridgeCheck,
+    BridgeChecked,
 );
 
 #[cfg(test)]

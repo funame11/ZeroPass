@@ -87,6 +87,14 @@ class TestWorld implements RunWorld {
     }
   }
 
+  /** Whether the user confirms the browser when asked. */
+  confirms = true;
+
+  confirm(): Promise<void> {
+    this.events.push("confirm");
+    return this.confirms ? Promise.resolve() : Promise.reject({ code: "UserCancelled", message: "" });
+  }
+
   open(tab: number, url: string): Promise<void> {
     this.events.push(`open ${tab} ${url}`);
     return Promise.resolve();
@@ -342,5 +350,33 @@ describe("signing in in a tab", () => {
     world.answers.agent_fill = () => ({ filled: true, username: "alice" });
     expect(await runs.report(TAB, ORIGIN, report("second", "password"))).toEqual({ do: "stop" });
     expect(world.ended()).toMatchObject({ failure: "needs_user" });
+  });
+});
+
+describe("the first sign-in of a browser", () => {
+  const needed = { code: "CheckNeeded", message: "" };
+
+  it("has the user confirm the browser, then starts", async () => {
+    const world = new TestWorld();
+    let confirmed = false;
+    world.answers.agent_start = () => {
+      if (!confirmed) {
+        confirmed = true;
+        throw needed;
+      }
+      return { request: "ab", url: `${ORIGIN}/` };
+    };
+    expect(await new AgentRuns(world).start(TAB, "one", ORIGIN)).toBe(true);
+    expect(world.events.slice(0, 3)).toEqual(["agent_start", "confirm", "agent_start"]);
+  });
+
+  it("does not start if the user does not", async () => {
+    const world = new TestWorld();
+    world.confirms = false;
+    world.answers.agent_start = () => {
+      throw needed;
+    };
+    expect(await new AgentRuns(world).start(TAB, "one", ORIGIN)).toBe(false);
+    expect(world.events).toEqual(["agent_start", "confirm"]);
   });
 });

@@ -52,6 +52,12 @@ impl From<zp_client::Error> for CommandError {
     }
 }
 
+impl From<proto::Error> for CommandError {
+    fn from(error: proto::Error) -> Self {
+        zp_ipc::IpcError::Remote(error).into()
+    }
+}
+
 impl From<zp_ipc::IpcError> for CommandError {
     fn from(error: zp_ipc::IpcError) -> Self {
         zp_client::Error::from(error).into()

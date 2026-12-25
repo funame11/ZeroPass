@@ -63,6 +63,8 @@ fn failed(id: u64, error: &HardwareKeyError) -> KeyAgentReply {
 /// A hardware key store that is opened when it is first needed.
 struct Store<S, O> {
     open: O,
+    /// Shows a notice and asks whether to go on.
+    tell: fn(&str) -> Result<(), HardwareKeyError>,
     opened: Option<(S, u8)>,
 }
 
@@ -71,8 +73,12 @@ where
     S: UserVerifyingSigner,
     O: Fn(bool) -> Result<(S, u8), HardwareKeyError>,
 {
-    fn new(open: O) -> Self {
-        Self { open, opened: None }
+    fn new(open: O, tell: fn(&str) -> Result<(), HardwareKeyError>) -> Self {
+        Self {
+            open,
+            tell,
+            opened: None,
+        }
     }
 
     fn get(&mut self, create: bool) -> Result<&(S, u8), HardwareKeyError> {
@@ -117,7 +123,12 @@ where
             .as_slice()
             .try_into()
             .map_err(|_| malformed("the reply key is malformed"))?;
+        let tell = self.tell;
         let (signer, _) = self.get(false)?;
+        // Who asks for what, in the daemon's words (`docs/spec/ipc.md` §17).
+        if !sign.notice.is_empty() {
+            tell(&sign.notice)?;
+        }
         // Shows the platform's prompt and waits for the user.
         let signature = signer.sign(&sign.challenge)?;
         let sealed = seal_to(&reply_key, &sign.challenge, &signature)
@@ -147,7 +158,7 @@ fn run(args: &Args) -> Result<(), Box<dyn Error>> {
         std::process::exit(0);
     });
 
-    let mut store = Store::new(platform);
+    let mut store = Store::new(platform, zp_hwkey::tell);
     loop {
         match downlink.receive() {
             Ok(response::Body::Listening(_)) => {
@@ -226,6 +237,7 @@ mod tests {
             ask: Some(Ask::Sign(proto::KeyAgentSign {
                 challenge: challenge.to_vec(),
                 reply_key: reply_key.to_vec(),
+                notice: String::new(),
             })),
         }
     }
@@ -241,16 +253,19 @@ mod tests {
     fn a_signature_is_sealed_to_the_process_that_asked() {
         let prompts = Cell::new(0);
         let opened = Cell::new(0);
-        let mut store = Store::new(|_| {
-            opened.set(opened.get() + 1);
-            Ok((
-                FakeSigner {
-                    prompts: &prompts,
-                    user_present: true,
-                },
-                0x42,
-            ))
-        });
+        let mut store = Store::new(
+            |_| {
+                opened.set(opened.get() + 1);
+                Ok((
+                    FakeSigner {
+                        prompts: &prompts,
+                        user_present: true,
+                    },
+                    0x42,
+                ))
+            },
+            |_| Ok(()),
+        );
         let reply = store.answer(probe(false));
         assert_eq!(reply.id, 7);
         assert_eq!(
@@ -281,9 +296,9 @@ mod tests {
     }
 
     #[test]
-    fn only_key_wrapping_challenges_are_signed() {
+    fn the_user_is_told_what_it_is_for_before_the_prompt() {
         let prompts = Cell::new(0);
-        let mut store = Store::new(|_| {
+        let open = |_| {
             Ok((
                 FakeSigner {
                     prompts: &prompts,
@@ -291,7 +306,46 @@ mod tests {
                 },
                 1,
             ))
+        };
+        let reply_key = SealingKey::generate().unwrap();
+        let ask = |notice: &str| {
+            let mut question = sign(&[0; CHALLENGE_LEN], reply_key.public_bytes());
+            if let Some(Ask::Sign(sign)) = &mut question.ask {
+                sign.notice = notice.to_owned();
+            }
+            question
+        };
+        let mut turned_down = Store::new(open, |notice| {
+            assert_eq!(notice, "zp-cli wants something");
+            Err(HardwareKeyError::UserCancelled)
         });
+        let reply = turned_down.answer(ask("zp-cli wants something"));
+        assert_eq!(problem(&reply), KeyStoreProblem::UserCancelled);
+        assert_eq!(prompts.get(), 0);
+        // Without a notice only the prompt is shown.
+        let reply = turned_down.answer(ask(""));
+        assert!(matches!(reply.outcome, Some(Outcome::Signature(_))));
+        let mut agreed = Store::new(open, |_| Ok(()));
+        let reply = agreed.answer(ask("zp-cli wants something"));
+        assert!(matches!(reply.outcome, Some(Outcome::Signature(_))));
+        assert_eq!(prompts.get(), 2);
+    }
+
+    #[test]
+    fn only_key_wrapping_challenges_are_signed() {
+        let prompts = Cell::new(0);
+        let mut store = Store::new(
+            |_| {
+                Ok((
+                    FakeSigner {
+                        prompts: &prompts,
+                        user_present: true,
+                    },
+                    1,
+                ))
+            },
+            |_| Ok(()),
+        );
         let reply_key = SealingKey::generate().unwrap();
         for challenge in [&[0u8; 31][..], &[0u8; 33], b"a message to sign", &[]] {
             let reply = store.answer(sign(challenge, reply_key.public_bytes()));
@@ -308,9 +362,12 @@ mod tests {
     #[test]
     fn what_the_store_reports_is_passed_on() {
         let prompts = Cell::new(0);
-        let mut absent = Store::new(|_| -> Result<(FakeSigner<'_>, u8), _> {
-            Err(HardwareKeyError::Unavailable("not set up".into()))
-        });
+        let mut absent = Store::new(
+            |_| -> Result<(FakeSigner<'_>, u8), _> {
+                Err(HardwareKeyError::Unavailable("not set up".into()))
+            },
+            |_| Ok(()),
+        );
         let reply = absent.answer(probe(true));
         assert_eq!(problem(&reply), KeyStoreProblem::Unavailable);
         assert!(matches!(
@@ -323,15 +380,18 @@ mod tests {
             KeyStoreProblem::Unavailable
         );
 
-        let mut declined = Store::new(|_| {
-            Ok((
-                FakeSigner {
-                    prompts: &prompts,
-                    user_present: false,
-                },
-                1,
-            ))
-        });
+        let mut declined = Store::new(
+            |_| {
+                Ok((
+                    FakeSigner {
+                        prompts: &prompts,
+                        user_present: false,
+                    },
+                    1,
+                ))
+            },
+            |_| Ok(()),
+        );
         let reply_key = SealingKey::generate().unwrap();
         let reply = declined.answer(sign(&[0; CHALLENGE_LEN], reply_key.public_bytes()));
         assert_eq!(problem(&reply), KeyStoreProblem::UserCancelled);

@@ -1,6 +1,6 @@
 import { defineConfig } from "wxt";
 
-// The ZeroPass browser extension (docs/spec/extension.md). It keeps no secret:
+// The ZeroPass browser extension (docs/spec/extension.md). It keeps no login:
 // it asks the vault daemon, through the native messaging host zp-nmh, for one
 // login at a time when the user picks it.
 
@@ -19,9 +19,11 @@ export default defineConfig({
     name: "ZeroPass",
     description:
       "Fills your logins from ZeroPass, the password manager without a server. Needs the ZeroPass desktop application.",
-    // Only the bridge to the desktop application. No storage, no tabs, no
+    // Only the bridge to the desktop application, and storage: for the token
+    // the user confirmed for this browser, in memory until it closes
+    // (docs/spec/extension.md §13); nothing is written to disk. No tabs, no
     // addresses of tabs: the popup asks a tab's own content script.
-    permissions: ["nativeMessaging"],
+    permissions: ["nativeMessaging", "storage"],
     ...(browser === "firefox"
       ? {
           browser_specific_settings: {

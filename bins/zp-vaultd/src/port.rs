@@ -54,6 +54,8 @@ impl UserVerifyingSigner for AgentSigner {
         let ask = Ask::Sign(proto::KeyAgentSign {
             challenge: challenge.to_vec(),
             reply_key: reply_key.public_bytes().to_vec(),
+            // The front adds what it is for.
+            notice: String::new(),
         });
         match self.port.ask(ask) {
             Outcome::Signature(sealed) => reply_key.open(challenge, &sealed).map_err(|_| {

@@ -5,8 +5,11 @@
   import {
     agents,
     api,
+    browserAccess,
+    confirmation,
     domainState,
     errorMessage,
+    isCommandError,
     updates,
     type AgentRequest,
     type AppInfo,
@@ -14,6 +17,7 @@
     type UpdateStatus,
   } from "./lib/api";
   import AgentApproval from "./lib/components/AgentApproval.svelte";
+  import ConfirmPassword from "./lib/components/ConfirmPassword.svelte";
   import UpdateOffer from "./lib/components/UpdateOffer.svelte";
   import Splash from "./lib/screens/Splash.svelte";
   import Unlock from "./lib/screens/Unlock.svelte";
@@ -61,6 +65,72 @@
       (domainState(status, "totp")?.available === true ||
         domainState(status, "passkey")?.available === true),
   );
+
+  /** What the master password is asked for, and where the answer goes. */
+  interface Question {
+    title: string;
+    text: string;
+    problem: string;
+    answer: (password: string | null) => void;
+  }
+  let question: Question | null = $state(null);
+
+  function askPassword(title: string, text: string, problem = ""): Promise<string | null> {
+    // One at a time: an earlier question is taken as a no.
+    question?.answer(null);
+    return new Promise((resolve) => {
+      question = {
+        title,
+        text,
+        problem,
+        answer: (password) => {
+          question = null;
+          resolve(password);
+        },
+      };
+    });
+  }
+
+  confirmation.ask = (problem) =>
+    askPassword("Confirm with your master password", "ZeroPass asks for it before it does this.", problem);
+
+  let browserAsked = false;
+
+  // The browser extension waits to be let in: asked once each time.
+  async function pollBrowser() {
+    let waits: boolean;
+    try {
+      waits = await browserAccess.waits();
+    } catch {
+      return;
+    }
+    if (!waits) {
+      browserAsked = false;
+      return;
+    }
+    if (browserAsked || question !== null) return;
+    browserAsked = true;
+    let problem = "";
+    for (;;) {
+      const password = await askPassword(
+        "Let your browser use your logins?",
+        "The ZeroPass extension of your browser asks to fill in, save and change the logins of the pages you visit, until you close the browser (at most a day). Confirm only if you used the extension just now.",
+        problem,
+      );
+      try {
+        await browserAccess.answer(password);
+        return;
+      } catch (caught) {
+        problem =
+          isCommandError(caught) && caught.code === "WrongPassword"
+            ? "That is not the master password."
+            : errorMessage(caught);
+        // The extension waits no longer: there is nothing to answer.
+        if (isCommandError(caught) && caught.code === "InvalidInput") return;
+        if (password === null) return;
+      }
+    }
+  }
 
   async function pollAgents() {
     try {
@@ -129,7 +199,10 @@
     }, POLL_MS);
     const onFocus = () => void refresh();
     window.addEventListener("focus", onFocus);
-    const agentTimer = setInterval(() => void pollAgents(), AGENT_POLL_MS);
+    const agentTimer = setInterval(() => {
+      void pollAgents();
+      void pollBrowser();
+    }, AGENT_POLL_MS);
     return () => {
       clearInterval(agentTimer);
       clearInterval(timer);
@@ -175,6 +248,17 @@
   <aside class="card update" aria-label="Update">
     <UpdateOffer version={offer.version} notes={offer.notes} ondismiss={() => (offer = null)} />
   </aside>
+{/if}
+
+{#if question}
+  {#key question}
+    <ConfirmPassword
+      title={question.title}
+      text={question.text}
+      problem={question.problem}
+      onanswer={question.answer}
+    />
+  {/key}
 {/if}
 
 {#if approving}

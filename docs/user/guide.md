@@ -64,6 +64,7 @@ The command line can do all of this too: `zp-cli init`, `zp-cli recovery-kit`, `
 - **One-time codes**: choose **Show one-time codes** (Windows Hello confirms), and **Add** a code from the site's setup key (an `otpauth://` address; the secret itself is never shown again). **Hide codes** locks them at once.
 - **Passkeys** lists the passkeys sites made with ZeroPass; Windows Hello confirms before it shows them.
 - **Copying** a password or a code: ZeroPass empties the clipboard 30 seconds later (unless you copied something else meanwhile), and keeps it out of the clipboard history and its cloud sync.
+- **Confirming**: an encrypted export, a new recovery kit, adding a device and revoking one ask you to confirm every time (Windows Hello, or the master password on a PC without it). So does `zp-cli` each time it shows or changes an item, so a script that reads passwords needs you at the keyboard. ZeroPass says which program asks and what for: **choose No if you did not just ask for it.**
 - **Settings** also changes the master password (of this device only) and makes an **Encrypted export** of the whole vault ([Backup and recovery](recovery.md)).
 
 ## The browser extension
@@ -76,6 +77,7 @@ Until the extension is in the browsers' stores, load it from the installed copy:
 How it behaves:
 
 - **Filling in**: click into a user name or password field: ZeroPass lists the logins for this site (or says "ZeroPass is locked."). Pick one, and only that login's password leaves the vault. A login is offered only on its own site: on the exact address it was saved for, or on the same registrable domain (`www.example.com` and `login.example.com`), never on a look-alike domain, and a login saved for `https` is never filled into an `http` page. Unlock ZeroPass in the desktop application first.
+- **Confirming the browser**: the first time after you start the browser that the extension needs a password, ZeroPass asks you to confirm it (Windows Hello; on a PC without it, the desktop application asks for the master password). After that it does not ask again until you close the browser, or for 24 hours.
 - **Saving**: when you sign in with a password ZeroPass does not have, it offers to **Save** it (or to **Update** the login whose password changed). **Not now** forgets it.
 - **One-time codes**: click into a one-time code field and pick the login; Windows Hello confirms every time, even when the codes are open.
 - **Passkeys**: when a site offers to create a passkey or to sign in with one, ZeroPass asks whether to use it (**Save in ZeroPass** / **Use ZeroPass**) or to leave it to the browser (**Use another device or key**). Windows Hello confirms every passkey.
@@ -120,7 +122,9 @@ The app is not published yet. Developers can build it from source ([apps/android
 claude mcp add zeropass -- "C:\Program Files\ZeroPass\zp-broker.exe"
 ```
 
-Do not let the agent run JavaScript in that browser's pages, read its network traffic or reach its DevTools, and lock your vault before giving an agent a shell: any of these could let it read what ZeroPass fills in or keeps. **AI sign-ins** in the desktop application shows every request, and ends one at once if you ask; locking the vault ends them all. The details, and what this cannot prevent: [README](../../README.md#letting-an-ai-agent-sign-in-for-you-mcp) and [broker.md](../spec/broker.md) (in Japanese).
+The first sign-in after the agent's browser starts asks you to confirm that browser too; the next ones need only your approval.
+
+Do not let the agent run JavaScript in that browser's pages, read its network traffic or reach its DevTools: any of these could let it read what ZeroPass fills in. An agent with a shell gets no secret from ZeroPass unless you confirm, so refuse a question you did not cause; to keep such an agent apart for certain, run it as another user of the computer or in a sandbox. **AI sign-ins** in the desktop application shows every request, and ends one at once if you ask; locking the vault ends them all. The details, and what this cannot prevent: [README](../../README.md#letting-an-ai-agent-sign-in-for-you-mcp) and [broker.md](../spec/broker.md) (in Japanese).
 
 ## Update
 
@@ -148,6 +152,7 @@ Your vault is kept in `%LOCALAPPDATA%\ZeroPass\Vault`. To remove it too, delete 
 |---|---|
 | "Windows Hello is not set up on this PC" | Set up a PIN in Settings > Accounts > Sign-in options, then try again. |
 | The extension says "ZeroPass is locked." | Unlock ZeroPass in the desktop application. |
+| ZeroPass says something "was turned down a moment ago" | You (or a program) answered No to a question. Wait a minute, then try again. |
 | The extension offers nothing on a site | The login's address must belong to the site: edit the login and check its URL. |
 | **Devices** says the sync daemon is not running | Close ZeroPass and open it again (it starts the sync daemon), or sign out of Windows and back in. |
 | "No other device of this vault was found nearby" | Both devices must be on the same network (same subnet), or within Bluetooth range with Bluetooth on. Some guest or public Wi-Fi networks keep devices apart. |

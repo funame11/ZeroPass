@@ -12,6 +12,12 @@ use std::sync::Once;
 use serde_json::{Value, json};
 
 const PASSWORD: &str = "correct horse battery staple";
+/// The development key store stands in for Windows Hello.
+const SOFT: &str = "--insecure-software-keystore";
+/// macOS does not tell the daemon which program is at the other end yet: the
+/// bridge counts as the user interface, and as the program the user confirmed
+/// (docs/spec/ipc.md §3.3, §17.1).
+const TELLS_PROGRAMS_APART: bool = !cfg!(target_os = "macos");
 const CHROME: &str = "chrome-extension://gehobienihkbhglhnibeobdkgeinamdn/";
 
 fn dir() -> PathBuf {
@@ -132,6 +138,8 @@ struct Bridge {
     stdin: ChildStdin,
     stdout: ChildStdout,
     next: u64,
+    /// Shown with every request, as the extension does.
+    token: String,
 }
 
 impl Bridge {
@@ -151,13 +159,26 @@ impl Bridge {
             stdin,
             stdout,
             next: 1,
+            token: String::new(),
         }
+    }
+
+    /// Has the user confirm this browser; the development key store agrees.
+    fn confirm(&mut self) {
+        if !TELLS_PROGRAMS_APART {
+            return;
+        }
+        let checked = self.ask(json!({ "type": "check" }));
+        self.token = checked["token"].as_str().unwrap().to_owned();
     }
 
     fn ask(&mut self, mut request: Value) -> Value {
         let id = self.next;
         self.next += 1;
         request["id"] = json!(id);
+        if !self.token.is_empty() {
+            request["token"] = json!(self.token);
+        }
         let body = serde_json::to_vec(&request).unwrap();
         self.stdin
             .write_all(&u32::try_from(body.len()).unwrap().to_ne_bytes())
@@ -215,7 +236,7 @@ fn the_extension_gets_only_the_logins_of_the_page() {
     let status = bridge.ask(json!({ "type": "status" }));
     assert_eq!(status["vault"], json!(false), "{status}");
 
-    cli(&vault, &["init"], &[PASSWORD, PASSWORD]);
+    cli_with(&vault, SOFT, &["init"], &[PASSWORD, PASSWORD]);
     let bank = added(&cli(
         &vault,
         &[
@@ -244,7 +265,7 @@ fn the_extension_gets_only_the_logins_of_the_page() {
         ],
         &["mail password"],
     ));
-    cli(&vault, &["lock"], &[]);
+    cli_with(&vault, SOFT, &["lock"], &[]);
 
     // Locked: the bridge cannot unlock; the user is sent to the application.
     let status = bridge.ask(json!({ "type": "status" }));
@@ -256,7 +277,7 @@ fn the_extension_gets_only_the_logins_of_the_page() {
     let locked = bridge.ask(json!({ "type": "find", "origin": "https://bank.example.com" }));
     assert_eq!(error_code(&locked), "Locked", "{locked}");
 
-    cli(&vault, &["unlock"], &[PASSWORD]);
+    cli_with(&vault, SOFT, &["unlock"], &[PASSWORD]);
 
     // The page's own login, exactly; another host of the same site.
     let found = bridge.ask(json!({ "type": "find", "origin": "https://bank.example.com" }));
@@ -278,6 +299,22 @@ fn the_extension_gets_only_the_logins_of_the_page() {
         assert_eq!(none["logins"], json!([]), "{origin}: {none}");
     }
 
+    if TELLS_PROGRAMS_APART {
+        // Without the token of a browser the user confirmed: no password.
+        let fill = json!({ "type": "fill", "origin": "https://bank.example.com", "item": bank });
+        assert_eq!(error_code(&bridge.ask(fill.clone())), "CheckNeeded");
+        bridge.token = "AAAA".to_owned();
+        assert_eq!(error_code(&bridge.ask(fill.clone())), "CheckNeeded");
+        // Confirmed: for this process and, with the token, for the next.
+        bridge.confirm();
+        assert_eq!(bridge.ask(fill.clone())["ok"], json!(true));
+        let token = bridge.token.clone();
+        drop(bridge);
+        bridge = Bridge::start(&vault, &[CHROME]);
+        assert_eq!(error_code(&bridge.ask(fill)), "CheckNeeded");
+        bridge.token = token;
+    }
+
     // The password of the page's login, and only for its page.
     let filled =
         bridge.ask(json!({ "type": "fill", "origin": "https://bank.example.com", "item": bank }));
@@ -293,12 +330,44 @@ fn the_extension_gets_only_the_logins_of_the_page() {
     drop(bridge);
 
     // A daemon that is not running is not started by the bridge.
-    cli(&vault, &["daemon", "stop"], &[]);
+    cli_with(&vault, SOFT, &["daemon", "stop"], &[]);
     let mut bridge = Bridge::start(&vault, &[CHROME]);
     let status = bridge.ask(json!({ "type": "status" }));
     assert_eq!(status["running"], json!(false), "{status}");
     let stopped = bridge.ask(json!({ "type": "find", "origin": "https://bank.example.com" }));
     assert_eq!(error_code(&stopped), "NotRunning");
+}
+
+/// Without a hardware key store the ZeroPass application asks for the master
+/// password; until then the bridge has a ticket, and no password.
+#[test]
+#[cfg_attr(
+    target_os = "macos",
+    ignore = "macOS cannot tell programs apart yet (docs/spec/ipc.md §17.1)"
+)]
+fn without_a_key_store_the_extension_waits_for_the_application() {
+    others_are_built();
+    let temp = tempfile::tempdir().unwrap();
+    let vault = temp.path().join("waits.zpvault");
+    let _daemon = Daemon(&vault);
+    cli(&vault, &["init"], &[PASSWORD, PASSWORD]);
+    let args = [
+        "add",
+        "login",
+        "--title",
+        "Bank",
+        "--url",
+        "https://bank.example.com",
+    ];
+    let bank = added(&cli(&vault, &args, &[PASSWORD, "bank password"]));
+    let mut bridge = Bridge::start(&vault, &[CHROME]);
+    let first = bridge.ask(json!({ "type": "check" }));
+    assert!(first.get("token").is_none(), "{first}");
+    let ticket = first["ticket"].as_str().unwrap().to_owned();
+    let again = bridge.ask(json!({ "type": "check", "ticket": ticket }));
+    assert_eq!(again["ticket"], json!(ticket), "{again}");
+    let fill = json!({ "type": "fill", "origin": "https://bank.example.com", "item": bank });
+    assert_eq!(error_code(&bridge.ask(fill)), "CheckNeeded");
 }
 
 #[test]
@@ -326,8 +395,7 @@ fn the_extension_saves_compares_updates_and_gets_one_time_codes() {
     let temp = tempfile::tempdir().unwrap();
     let vault = temp.path().join("totp.zpvault");
     let _daemon = Daemon(&vault);
-    // The development key store stands in for Windows Hello.
-    let soft = "--insecure-software-keystore";
+    let soft = SOFT;
     cli_with(&vault, soft, &["init"], &[PASSWORD, PASSWORD]);
     let bank = added(&cli_with(
         &vault,
@@ -362,6 +430,7 @@ fn the_extension_saves_compares_updates_and_gets_one_time_codes() {
     let elsewhere =
         bridge.ask(json!({ "type": "totp", "origin": "https://evil.test", "item": bank }));
     assert_eq!(error_code(&elsewhere), "Denied");
+    bridge.confirm();
 
     let compare = |bridge: &mut Bridge, username: &str, password: &str| {
         bridge.ask(json!({

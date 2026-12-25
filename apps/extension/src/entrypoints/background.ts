@@ -7,12 +7,13 @@ import { defineBackground } from "wxt/utils/define-background";
 
 import type { View, ViewReport } from "../lib/agent";
 import { AgentRuns } from "../lib/agent-run";
+import { Access } from "../lib/access";
 import { Bridge } from "../lib/bridge";
 import { originsOf, type Sender } from "../lib/origins";
 import {
+  failed,
   stateOf,
   type Ask,
-  type BridgeError,
   type FillAnswer,
   type FindAnswer,
   type Login,
@@ -26,12 +27,20 @@ import type { CreateRequest, GetRequest } from "../lib/webauthn-json";
 
 const bridge = new Bridge();
 
-function failed(error: unknown): BridgeError {
-  if (typeof error === "object" && error !== null && "code" in error) {
-    return error as BridgeError;
-  }
-  return { code: "Internal", message: String(error) };
-}
+/**
+ * Asks the bridge for what needs the user's confirmation for this browser
+ * (docs/spec/extension.md §13): asks for that first if it has none yet. Only
+ * for what the user just did, or approved.
+ */
+const access = new Access({
+  ask: (request) => bridge.ask(request),
+  load: async () => {
+    const held = await browser.storage.session.get("token");
+    return typeof held.token === "string" ? held.token : "";
+  },
+  save: (token) => browser.storage.session.set({ token }),
+  wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+});
 
 async function find(origin: string, top: string): Promise<FindAnswer> {
   try {
@@ -45,7 +54,7 @@ async function find(origin: string, top: string): Promise<FindAnswer> {
 
 async function fill(origin: string, top: string, item: string): Promise<FillAnswer> {
   try {
-    const reply = await bridge.ask({ type: "fill", origin, top, item });
+    const reply = await access.confirmed({ type: "fill", origin, top, item });
     return { ok: true, username: String(reply.username ?? ""), password: String(reply.password ?? "") };
   } catch (error) {
     const { code, message } = failed(error);
@@ -58,7 +67,8 @@ async function fill(origin: string, top: string, item: string): Promise<FillAnsw
  * each tab ZeroPass signs in in, in this worker's memory only.
  */
 const runs = new AgentRuns({
-  ask: (request) => bridge.ask(request),
+  ask: (request) => access.ask(request),
+  confirm: () => access.confirm(),
   open: async (tab, url) => {
     await browser.tabs.update(tab, { url });
   },
@@ -112,7 +122,8 @@ interface Pending {
   proposal: Proposal;
   origin: string;
   top: string;
-  item: string;
+  /** The login to update; "" to save a new one; null: not compared yet. */
+  item: string | null;
   username: string;
   password: string;
   timer: ReturnType<typeof setTimeout>;
@@ -150,17 +161,24 @@ async function submitted(
   const remembered = typedUsernames.get(tab);
   const username =
     typed !== "" ? typed : remembered && Date.now() - remembered.at < USERNAME_MS ? remembered.username : "";
-  let comparison: Record<string, unknown>;
+  let item: string | null;
   try {
-    comparison = await bridge.ask({ type: "compare", ...origins, username, password });
-  } catch {
+    const comparison = await access.ask({ type: "compare", ...origins, username, password });
+    if (comparison.same === true) return null;
+    item = String(comparison.item ?? "");
+  } catch (error) {
     // Locked or not running: nothing to propose now.
-    return null;
+    if (failed(error).code !== "CheckNeeded") return null;
+    // The user has not confirmed this browser yet. They are not asked for
+    // merely signing in: a user name the vault does not know for this site
+    // is offered to be saved, and confirmed if they say yes.
+    const known = await find(origins.origin, origins.top);
+    if (known.state !== "ok") return null;
+    if (known.logins.some((login) => username === "" || login.username === username)) return null;
+    item = null;
   }
-  if (comparison.same === true) return null;
-  const item = String(comparison.item ?? "");
   const proposal: Proposal = {
-    kind: item === "" ? "save" : "update",
+    kind: item ? "update" : "save",
     host: new URL(origins.origin).host,
     username,
   };
@@ -185,9 +203,9 @@ async function answer(tab: number, accept: boolean): Promise<unknown> {
     const { origin, top, item, username, password } = held;
     if (held.proposal.kind === "save") {
       const title = new URL(origin).host.replace(/^www\./, "");
-      return await bridge.ask({ type: "save", origin, top, title, username, password });
+      return await access.confirmed({ type: "save", origin, top, title, username, password });
     }
-    return await bridge.ask({ type: "update", origin, top, item, password });
+    return await access.confirmed({ type: "update", origin, top, item, password });
   } catch (error) {
     return failed(error);
   } finally {

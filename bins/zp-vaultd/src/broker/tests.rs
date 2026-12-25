@@ -165,7 +165,7 @@ impl Fixture {
     }
 
     fn may_approve(&mut self, id: &[u8]) -> Result<bool, proto::Error> {
-        self.agents.may_approve(&mut self.vault, id)
+        Ok(self.agents.may_approve(&mut self.vault, id)?.is_some())
     }
 
     fn log(&mut self, limit: u32) -> Vec<proto::AgentRequestState> {

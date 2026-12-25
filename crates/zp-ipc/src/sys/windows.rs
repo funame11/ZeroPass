@@ -18,8 +18,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::{
-    ERROR_ACCESS_DENIED, ERROR_PIPE_BUSY, ERROR_PIPE_CONNECTED, ERROR_SUCCESS, HANDLE, HLOCAL,
-    LocalFree, WIN32_ERROR,
+    ERROR_ACCESS_DENIED, ERROR_PIPE_BUSY, ERROR_PIPE_CONNECTED, ERROR_SUCCESS, FILETIME, HANDLE,
+    HLOCAL, LocalFree, WIN32_ERROR,
 };
 use windows::Win32::Security::Authorization::{
     ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW,
@@ -44,9 +44,9 @@ use windows::Win32::System::Pipes::{
 use windows::Win32::System::RemoteDesktop::ProcessIdToSessionId;
 use windows::Win32::System::Threading::{
     CREATE_BREAKAWAY_FROM_JOB, CREATE_NEW_PROCESS_GROUP, CreateProcessW, DETACHED_PROCESS,
-    GetCurrentProcess, GetCurrentProcessId, OpenProcess, OpenProcessToken, PROCESS_CREATION_FLAGS,
-    PROCESS_INFORMATION, PROCESS_NAME_NATIVE, PROCESS_QUERY_LIMITED_INFORMATION,
-    QueryFullProcessImageNameW, STARTUPINFOW,
+    GetCurrentProcess, GetCurrentProcessId, GetProcessTimes, OpenProcess, OpenProcessToken,
+    PROCESS_CREATION_FLAGS, PROCESS_INFORMATION, PROCESS_NAME_NATIVE,
+    PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW, STARTUPINFOW,
 };
 use windows::core::{HSTRING, PCWSTR, PWSTR};
 
@@ -327,11 +327,14 @@ fn image_of(process: HANDLE) -> io::Result<PathBuf> {
     Ok(PathBuf::from(OsString::from_wide(&buffer[..len as usize])))
 }
 
-/// The executable of the process `pid`.
-fn executable_of(pid: u32) -> io::Result<PathBuf> {
-    // SAFETY: plain call; failure is reported through the result.
-    let process = owned(unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }?);
-    image_of(raw(&process))
+/// When a process started, in 100-nanosecond steps since 1601.
+fn started(process: HANDLE) -> io::Result<u64> {
+    let mut times = [FILETIME::default(); 4];
+    let [created, exited, kernel, user] = &mut times;
+    // SAFETY: every caller passes a valid process handle; the four places for
+    // the results are valid.
+    unsafe { GetProcessTimes(process, created, exited, kernel, user) }?;
+    Ok((u64::from(created.dwHighDateTime) << 32) | u64::from(created.dwLowDateTime))
 }
 
 /// The executable of this process, in the form paths are compared in.
@@ -379,14 +382,15 @@ fn identify(pipe: &impl AsRawHandle, end: End) -> PeerProcess {
         }
     };
     if found.is_err() {
-        return PeerProcess {
-            pid: None,
-            executable: None,
-        };
+        return PeerProcess::UNKNOWN;
     }
+    // SAFETY: plain call; failure is reported through the result.
+    let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) };
+    let process = process.ok().map(owned);
     PeerProcess {
         pid: Some(pid),
-        executable: executable_of(pid).ok(),
+        started: process.as_ref().and_then(|it| started(raw(it)).ok()),
+        executable: process.as_ref().and_then(|it| image_of(raw(it)).ok()),
     }
 }
 

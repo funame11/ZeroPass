@@ -16,6 +16,12 @@ use zeroize::Zeroizing;
 use zp_crypto::{HardwareKeyError, HardwareKeyStore, UserVerifyingSigner};
 
 #[cfg(windows)]
+#[allow(
+    unsafe_code,
+    reason = "the Win32 API for a message box; no safe wrapper is used"
+)]
+mod notice;
+#[cfg(windows)]
 pub mod windows_hello;
 
 /// Opens this platform's hardware key store.
@@ -42,6 +48,24 @@ pub fn platform_key_store(create: bool) -> Result<Box<dyn HardwareKeyStore>, Har
             "no hardware key store is implemented for this platform yet".into(),
         ))
     }
+}
+
+/// Tells the user, in a window of its own, what they are about to confirm,
+/// and asks whether to go on: the prompt of the key store has no room for it.
+/// Fails with [`HardwareKeyError::UserCancelled`] if they do not.
+///
+/// This is information, not protection: another program of the same user could
+/// press the button. What it cannot do is answer the key store's own prompt,
+/// which comes after.
+pub fn tell(notice: &str) -> Result<(), HardwareKeyError> {
+    #[cfg(windows)]
+    if !notice::accepted(notice) {
+        return Err(HardwareKeyError::UserCancelled);
+    }
+    // Elsewhere there is no key store that would ask after it.
+    #[cfg(not(windows))]
+    let _ = notice;
+    Ok(())
 }
 
 /// This platform's user-verifying signing key, for a process that signs on

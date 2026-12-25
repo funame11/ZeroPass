@@ -202,9 +202,10 @@ pub struct ShownOffer {
 
 /// On a device that has the vault: creates a pairing code, has `show` show it
 /// once the sync daemon waits for the other device, and admits that device if
-/// `confirm` agrees. Every domain of the vault must be unlocked (the daemon
-/// answers `LOCKED` otherwise); the daemon keeps them unlocked until the code
-/// is used or expires.
+/// `confirm` agrees. The password domain must be unlocked (the daemon answers
+/// `LOCKED` otherwise). The daemon has the user confirm that a device is added,
+/// with the hardware key store; on a device without one, this process must have
+/// made a `Check` with the master password first (`docs/spec/ipc.md` §17).
 pub fn admit(
     vault: &Path,
     choice: KeyStoreChoice,
@@ -217,11 +218,14 @@ pub fn admit(
     let offer = proto::PairOffer {
         hints: status.lan_endpoints.clone(),
     };
-    let offered = match vaultd::open(vault, choice, Start::IfVaultExists)?
-        .call(request::Body::PairOffer(offer))?
-    {
-        response::Body::PairOffered(offered) => offered,
-        _ => return Err(Error::message("the vault daemon gave an unexpected answer")),
+    let offered = {
+        let mut daemon = vaultd::open(vault, choice, Start::IfVaultExists)?;
+        // Asks the user for the daemon.
+        let _key_agent = KeyAgent::start(vault, choice)?;
+        match daemon.call(request::Body::PairOffer(offer))? {
+            response::Body::PairOffered(offered) => offered,
+            _ => return Err(Error::message("the vault daemon gave an unexpected answer")),
+        }
     };
     let parsed = PairingOffer::parse(&offered.offer, unix_secs())?;
     let shown = ShownOffer {

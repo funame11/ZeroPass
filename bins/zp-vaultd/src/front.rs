@@ -18,6 +18,7 @@ use zp_ipc::{Handler, Peer, PeerProcess, RelayEnd};
 use crate::agent::AgentLink;
 use crate::back::{Back, ProcessSpawner, Spawner};
 use crate::backup::KEEP_BACKUP;
+use crate::checks::{self, Checks, Ticket, quoted};
 use crate::convert::{self, bad_request, vault_error};
 use crate::port::KeyAgentPort;
 use crate::service::{KeyStoreChoice, Reply, Scope, Service, Storage, log};
@@ -69,6 +70,8 @@ struct Backs {
     /// The process that holds a backup file a client handed in, and when a
     /// client last had to do with it. The file is only opened in there.
     restore: Option<(Box<dyn Back>, Instant)>,
+    /// Which programs the user confirmed.
+    checks: Checks,
 }
 
 impl Backs {
@@ -87,6 +90,9 @@ pub(crate) struct Front {
     engine: Service,
     agent: Arc<AgentLink>,
     spawner: Box<dyn Spawner>,
+    /// Whether the hardware key store is reached through a key agent that a
+    /// client has to start.
+    needs_agent: bool,
     /// Locked for a whole request: one at a time, across all processes.
     backs: Mutex<Backs>,
 }
@@ -117,6 +123,7 @@ impl Front {
         agent: Arc<AgentLink>,
         port: Arc<dyn KeyAgentPort>,
         spawner: Box<dyn Spawner>,
+        needs_agent: bool,
     ) -> Result<Self, proto::Error> {
         Ok(Self {
             engine: Service::new(Storage::File(path), key_store, Scope::Front, port)?,
@@ -126,7 +133,9 @@ impl Front {
                 offer: None,
                 choice: None,
                 restore: None,
+                checks: Checks::default(),
             }),
+            needs_agent,
             agent,
             spawner,
         })
@@ -142,7 +151,8 @@ impl Front {
         let agent = Arc::new(AgentLink::default());
         let port: Arc<dyn KeyAgentPort> = agent.clone();
         let spawner = ProcessSpawner::new(executable, path.clone(), key_store, Arc::clone(&port));
-        Self::build(path, key_store, agent, port, Box::new(spawner))
+        let needs_agent = key_store == KeyStoreChoice::Platform;
+        Self::build(path, key_store, agent, port, Box::new(spawner), needs_agent)
     }
 
     /// For tests: the other processes run on threads of this one, over the
@@ -155,9 +165,10 @@ impl Front {
         port: Option<Arc<dyn KeyAgentPort>>,
     ) -> Self {
         let agent = Arc::new(AgentLink::default());
+        let needs_agent = port.is_none() && key_store == KeyStoreChoice::Platform;
         let port = port.unwrap_or_else(|| agent.clone());
         let spawner = ProcessSpawner::threads(path.clone(), key_store, Arc::clone(&port));
-        match Self::build(path, key_store, agent, port, Box::new(spawner)) {
+        match Self::build(path, key_store, agent, port, Box::new(spawner), needs_agent) {
             Ok(front) => front,
             Err(error) => panic!("{}", error.message),
         }
@@ -167,6 +178,22 @@ impl Front {
     #[cfg(test)]
     pub(crate) fn offer_waits(&self) -> bool {
         self.backs().offer.is_some()
+    }
+
+    /// What the user was told before being asked to confirm, so far.
+    #[cfg(test)]
+    pub(crate) fn notices(&self) -> Vec<String> {
+        self.agent
+            .notices
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .clone()
+    }
+
+    /// The checks themselves, to let time pass.
+    #[cfg(test)]
+    pub(crate) fn with_checks(&self, change: impl FnOnce(&mut Checks)) {
+        change(&mut self.backs().checks);
     }
 
     /// Lets the waiting pairing offer run out now.
@@ -191,6 +218,10 @@ impl Front {
         self.engine.tick();
         // A request in progress holds the lock; the next tick will do.
         if let Ok(mut backs) = self.backs.try_lock() {
+            backs
+                .checks
+                .follow(self.engine.unlocked(DomainId::Password));
+            backs.checks.tick();
             let now = Instant::now();
             if backs
                 .offer
@@ -242,6 +273,7 @@ impl Front {
         backs.choice = None;
         if domain.is_none_or(|domain| domain == DomainId::Password) {
             self.engine.lock_all();
+            backs.checks.locked();
         }
         for worked in WORKED {
             if domain.is_none_or(|domain| domain == worked)
@@ -272,6 +304,7 @@ impl Front {
                 entry.unlocked = worker.unlocked(worked);
             }
         }
+        status.bridge_waits = backs.checks.waits();
         Ok(response::Body::Status(status))
     }
 
@@ -589,12 +622,289 @@ impl Front {
 
     /// Approves or denies a sign-in request of an AI agent. The user is
     /// asked to verify only for an approval of a request that still waits.
-    fn agent_decide(&self, backs: &mut Backs, decide: &proto::AgentDecide) -> Reply {
-        let verified = decide.approve && self.engine.agent_may_approve(&decide.request_id)?;
-        if verified {
-            self.verify_for_approval(backs, &decide.master_password)?;
+    fn agent_decide(&self, backs: &mut Backs, peer: &Peer, decide: &proto::AgentDecide) -> Reply {
+        let site = if decide.approve {
+            self.engine.agent_may_approve(&decide.request_id)?
+        } else {
+            None
+        };
+        if let Some(site) = &site {
+            let what = format!("let an AI agent sign in to {}", quoted(site));
+            self.telling(backs, peer, &what, |backs| {
+                self.verify_for_approval(backs, &decide.master_password)
+            })?;
         }
-        self.engine.agent_decide(decide, verified)
+        self.engine.agent_decide(decide, site.is_some())
+    }
+
+    /// Whether the vault has a domain the hardware key store unlocks, through
+    /// which the user can be asked.
+    fn has_hardware(&self) -> Result<bool, proto::Error> {
+        for domain in WORKED {
+            if self.engine.has_domain(domain)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// Asks the user something for `peer`. If it is not a program they
+    /// confirmed, they are told who wants `what`, and nothing is asked for a
+    /// while after they turned it down.
+    fn telling<T>(
+        &self,
+        backs: &mut Backs,
+        peer: &Peer,
+        what: &str,
+        ask: impl FnOnce(&mut Backs) -> Result<T, proto::Error>,
+    ) -> Result<T, proto::Error> {
+        if peer.role == Role::Ui && backs.checks.confirmed(peer) {
+            return ask(backs);
+        }
+        backs.checks.may_ask(peer.role)?;
+        self.agent.set_notice(checks::notice(peer, what));
+        let answer = ask(backs);
+        self.agent.set_notice(String::new());
+        if matches!(&answer, Err(error) if error.code == ErrorCode::UserCancelled as i32) {
+            backs.checks.refused(peer.role);
+        }
+        answer
+    }
+
+    /// Fails if the user cannot be asked before the client does its part.
+    fn can_ask(&self) -> Result<(), proto::Error> {
+        if !self.has_hardware()? {
+            return Err(proto::Error::new(
+                ErrorCode::PasswordNeeded,
+                "confirm this with the master password",
+            ));
+        }
+        if self.needs_agent && !self.agent.is_attached() {
+            return Err(proto::Error::new(
+                ErrorCode::CheckNeeded,
+                "this has to be confirmed (the client starts `zp-keyagent`)",
+            ));
+        }
+        Ok(())
+    }
+
+    /// Lets `peer` have secrets of the vault only if the user confirmed that
+    /// program, now or since the password domain was unlocked (ADR-0018 §2).
+    fn check_program(
+        &self,
+        backs: &mut Backs,
+        peer: &Peer,
+        what: &str,
+    ) -> Result<(), proto::Error> {
+        if backs.checks.confirmed(peer) {
+            return Ok(());
+        }
+        self.can_ask()?;
+        self.telling(backs, peer, what, |backs| {
+            self.verify_for_approval(backs, "")
+        })?;
+        backs.checks.confirm(peer);
+        Ok(())
+    }
+
+    /// Does what the user confirms every time (ADR-0018 §1), which needs
+    /// every domain of the vault: the user is verified, whatever was unlocked
+    /// before, and `act` finds every domain unlocked. What was locked before
+    /// is locked again.
+    fn each_time(
+        &self,
+        backs: &mut Backs,
+        peer: &Peer,
+        what: &str,
+        act: impl FnOnce(&mut Backs) -> Reply,
+    ) -> Reply {
+        if !self.engine.unlocked(DomainId::Password) {
+            return Err(convert::locked(DomainId::Password));
+        }
+        let mut domains = Vec::new();
+        for domain in WORKED {
+            if self.engine.has_domain(domain)? {
+                domains.push(domain);
+            }
+        }
+        if domains.is_empty() {
+            if !backs.checks.take_permit(peer) {
+                self.can_ask()?;
+            }
+            return act(backs);
+        }
+        self.can_ask()?;
+        let mut opened = Vec::new();
+        for &domain in &domains {
+            if let Some(worker) = backs.worker(domain)
+                && !worker.unlocked(domain)
+            {
+                opened.push(domain);
+            }
+        }
+        let verified = self.telling(backs, peer, what, |backs| {
+            for (index, &domain) in domains.iter().enumerate() {
+                if index == 0 || opened.contains(&domain) {
+                    self.verify_user(backs, domain)?;
+                }
+            }
+            Ok(())
+        });
+        let reply = verified.and_then(|()| act(backs));
+        for domain in opened {
+            if let Some(worker) = backs.worker(domain)
+                && worker.unlocked(domain)
+            {
+                worker.call(request::Body::Lock(proto::Lock { domain: None }));
+            }
+        }
+        reply
+    }
+
+    /// Unlocks a domain. Whoever knows the master password, or whom the user
+    /// verified for, is confirmed with it.
+    fn unlock(&self, backs: &mut Backs, peer: &Peer, unlock: proto::Unlock) -> Reply {
+        let domain = convert::domain_from_proto(unlock.domain)?;
+        let request = request::Body::Unlock(unlock);
+        let reply = if domain == DomainId::Password || !self.engine.has_domain(domain)? {
+            self.route(backs, domain, request)
+        } else {
+            let what = match domain {
+                DomainId::Totp => "open your one-time codes",
+                _ => "open your passkeys",
+            };
+            self.telling(backs, peer, what, |backs| {
+                self.route(backs, domain, request)
+            })
+        }?;
+        self.follow(backs);
+        backs.checks.confirm(peer);
+        Ok(reply)
+    }
+
+    /// Confirms `peer` with the master password, where there is no hardware
+    /// key store to ask. Not where there is one: the password alone must not
+    /// open what the key store guards.
+    fn check(&self, backs: &mut Backs, peer: &Peer, check: &proto::Check) -> Reply {
+        if self.has_hardware()? {
+            return Err(bad_request(
+                "this device confirms with its hardware key store",
+            ));
+        }
+        self.engine.verify_master_password(&check.master_password)?;
+        backs.checks.confirm(peer);
+        backs.checks.permit(peer);
+        done()
+    }
+
+    /// Shows the token of the extension's browser, or has the user confirm it
+    /// for a new one (ADR-0018 §3).
+    fn bridge_check(&self, backs: &mut Backs, peer: &Peer, check: &proto::BridgeCheck) -> Reply {
+        let answer = |token: Vec<u8>, ticket: Vec<u8>| {
+            Ok(response::Body::BridgeChecked(proto::BridgeChecked {
+                token,
+                ticket,
+            }))
+        };
+        if backs.checks.show_token(peer, &check.token) {
+            return answer(Vec::new(), Vec::new());
+        }
+        if !check.ask {
+            return Err(browser_not_confirmed());
+        }
+        // Nothing is handed out while locked: do not ask for nothing.
+        if !self.engine.unlocked(DomainId::Password) {
+            return Err(convert::locked(DomainId::Password));
+        }
+        if self.has_hardware()? {
+            self.can_ask()?;
+            let what = "use the logins of your vault until you close the browser";
+            self.telling(backs, peer, what, |backs| {
+                self.verify_for_approval(backs, "")
+            })?;
+            return answer(backs.checks.new_token(peer)?, Vec::new());
+        }
+        match backs.checks.redeem(&check.ticket) {
+            Ticket::Confirmed => answer(backs.checks.new_token(peer)?, Vec::new()),
+            Ticket::Waits => answer(Vec::new(), check.ticket.clone()),
+            Ticket::Unknown => {
+                backs.checks.may_ask(peer.role)?;
+                answer(Vec::new(), backs.checks.wait()?)
+            }
+        }
+    }
+
+    /// The user's answer for the extension that waits.
+    fn bridge_admit(&self, backs: &mut Backs, admit: &proto::BridgeAdmit) -> Reply {
+        if !backs.checks.waits() {
+            return Err(proto::Error::new(
+                ErrorCode::InvalidInput,
+                "no browser waits to be confirmed",
+            ));
+        }
+        if admit.admit {
+            self.engine.verify_master_password(&admit.master_password)?;
+        }
+        backs.checks.answer(admit.admit);
+        done()
+    }
+
+    /// An item, for a program that may have it.
+    fn get_item(&self, backs: &mut Backs, peer: &Peer, get: proto::GetItem) -> Reply {
+        let domain = self.engine.item_domain(&get.item_id)?;
+        let reply = self.route(backs, domain, request::Body::GetItem(get))?;
+        // The answer for a one-time code or a passkey has no secret in it.
+        if let response::Body::Item(item) = &reply {
+            let title = match &item.content {
+                Some(proto::item::Content::Login(login)) => &login.title,
+                Some(proto::item::Content::Note(note)) => &note.title,
+                _ => return Ok(reply),
+            };
+            self.check_program(backs, peer, &format!("read {}", quoted(title)))?;
+        }
+        Ok(reply)
+    }
+
+    /// Before an item is changed or deleted: a program that may not read it
+    /// must not change where its password goes either.
+    fn check_change(
+        &self,
+        backs: &mut Backs,
+        peer: &Peer,
+        item_id: &[u8],
+        verb: &str,
+    ) -> Result<(), proto::Error> {
+        if backs.checks.confirmed(peer) {
+            return Ok(());
+        }
+        let domain = self.engine.item_domain(item_id)?;
+        let get = request::Body::GetItem(proto::GetItem {
+            item_id: item_id.to_vec(),
+        });
+        let what = match self.route(backs, domain, get)? {
+            response::Body::Item(item) => match item.content {
+                Some(proto::item::Content::Login(login)) => quoted(&login.title),
+                Some(proto::item::Content::Note(note)) => quoted(&note.title),
+                Some(proto::item::Content::Totp(totp)) => {
+                    format!("the one-time code of {}", quoted(&totp.issuer))
+                }
+                Some(proto::item::Content::Passkey(passkey)) => {
+                    format!("the passkey for {}", quoted(&passkey.rp_id))
+                }
+                None => "an item".to_owned(),
+            },
+            _ => "an item".to_owned(),
+        };
+        self.check_program(backs, peer, &format!("{verb} {what}"))
+    }
+
+    /// A one-time code, for a program that may have it.
+    fn totp_code(&self, backs: &mut Backs, peer: &Peer, code: proto::TotpCode) -> Reply {
+        // What is locked comes first: unlocking confirms the program too.
+        if backs.totp.unlocked(DomainId::Totp) {
+            self.check_program(backs, peer, "show a one-time code")?;
+        }
+        self.route(backs, DomainId::Totp, request::Body::TotpCode(code))
     }
 
     /// Makes a passkey for the page (`docs/spec/passkey.md` §9): checked
@@ -651,16 +961,63 @@ impl Front {
         reply
     }
 
-    fn dispatch(&self, backs: &mut Backs, request: request::Body) -> Reply {
+    /// Forgets what was confirmed if the password domain was locked or
+    /// unlocked since.
+    fn follow(&self, backs: &mut Backs) {
+        let unlocked = self.engine.unlocked(DomainId::Password);
+        backs.checks.follow(unlocked);
+    }
+
+    fn dispatch(&self, backs: &mut Backs, peer: &Peer, request: request::Body) -> Reply {
+        // The domain may have locked itself since the last request.
+        self.follow(backs);
+        if uses_token(&request) {
+            self.check_bridge(backs, peer)?;
+        }
+        // Whoever sets the master password knows it.
+        let sets_password = matches!(
+            &request,
+            request::Body::CreateVault(_)
+                | request::Body::RecoverVault(_)
+                | request::Body::RestoreBackup(_)
+                | request::Body::ResetMasterPassword(_)
+        );
+        let reply = self.answer(backs, peer, request)?;
+        self.follow(backs);
+        if sets_password {
+            backs.checks.confirm(peer);
+        }
+        Ok(reply)
+    }
+
+    /// Lets the extension have secrets only with the token of its browser. A
+    /// program of the user interface that asks what the extension asks is
+    /// confirmed like for its own requests.
+    fn check_bridge(&self, backs: &mut Backs, peer: &Peer) -> Result<(), proto::Error> {
+        if !self.engine.unlocked(DomainId::Password) {
+            // Says so, or that there is no vault.
+            return Ok(());
+        }
+        if peer.role != Role::Bridge {
+            return self.check_program(backs, peer, "use your logins");
+        }
+        if backs.checks.bridge_confirmed(peer) {
+            Ok(())
+        } else {
+            Err(browser_not_confirmed())
+        }
+    }
+
+    fn answer(&self, backs: &mut Backs, peer: &Peer, request: request::Body) -> Reply {
         use request::Body;
         match request {
             Body::Status(_) => self.status(backs),
             Body::CreateVault(request) => self.create_vault(backs, request),
             Body::RecoverVault(request) => self.recover_vault(backs, request),
-            Body::Unlock(unlock) => {
-                let domain = convert::domain_from_proto(unlock.domain)?;
-                self.route(backs, domain, Body::Unlock(unlock))
-            }
+            Body::Unlock(unlock) => self.unlock(backs, peer, unlock),
+            Body::Check(check) => self.check(backs, peer, &check),
+            Body::BridgeCheck(check) => self.bridge_check(backs, peer, &check),
+            Body::BridgeAdmit(admit) => self.bridge_admit(backs, &admit),
             Body::Lock(lock) => {
                 let domain = lock.domain.map(convert::domain_from_proto).transpose()?;
                 // Says so if there is no vault.
@@ -677,11 +1034,9 @@ impl Front {
                 let domain = convert::domain_from_proto(list.domain)?;
                 self.route(backs, domain, Body::ListItems(list))
             }
-            Body::GetItem(get) => {
-                let domain = self.engine.item_domain(&get.item_id)?;
-                self.route(backs, domain, Body::GetItem(get))
-            }
+            Body::GetItem(get) => self.get_item(backs, peer, get),
             Body::DeleteItem(delete) => {
+                self.check_change(backs, peer, &delete.item_id, "delete")?;
                 let domain = self.engine.item_domain(&delete.item_id)?;
                 self.route(backs, domain, Body::DeleteItem(delete))
             }
@@ -690,15 +1045,16 @@ impl Front {
                 self.route(backs, domain, Body::AddItem(add))
             }
             Body::UpdateItem(update) => {
+                self.check_change(backs, peer, &update.item_id, "change")?;
                 let domain = domain_of_new(update.item.as_ref());
                 self.route(backs, domain, Body::UpdateItem(update))
             }
-            Body::TotpCode(code) => self.route(backs, DomainId::Totp, Body::TotpCode(code)),
+            Body::TotpCode(code) => self.totp_code(backs, peer, code),
             Body::BridgeTotp(totp) => self.bridge_totp(backs, &totp),
             Body::BridgeAgentTotp(totp) => self.bridge_agent_totp(backs, &totp),
             Body::PasskeyCreate(create) => self.passkey_create(backs, create),
             Body::PasskeyGet(get) => self.passkey_get(backs, get),
-            Body::AgentDecide(decide) => self.agent_decide(backs, &decide),
+            Body::AgentDecide(decide) => self.agent_decide(backs, peer, &decide),
             Body::SetUpDomain(set_up) => self.set_up_domain(backs, set_up),
             Body::CreateRecoveryKit(kit) => {
                 if self.engine.has_recovery_kit()? && !kit.replace {
@@ -707,24 +1063,34 @@ impl Front {
                         "a recovery kit already exists; replacing it invalidates the old recovery key",
                     ));
                 }
-                let mut whole = self.whole_with_keys(backs)?;
-                as_result(whole.call(Body::CreateRecoveryKit(kit)))
+                self.each_time(backs, peer, "make a recovery kit", |backs| {
+                    let mut whole = self.whole_with_keys(backs)?;
+                    as_result(whole.call(Body::CreateRecoveryKit(kit)))
+                })
             }
             body @ (Body::PutBackup(_) | Body::OpenBackup(_)) => self.with_backup(backs, body),
             Body::RestoreBackup(restore) => self.restore_backup(backs, restore),
             Body::ResetMasterPassword(reset) => self.reset_master_password(backs, reset),
             // Every vault key at once: in the process for the whole vault.
-            body @ (Body::ExportVault(_) | Body::ImportExport(_)) => {
+            body @ Body::ExportVault(_) => {
+                self.each_time(backs, peer, "export your whole vault", |backs| {
+                    let mut whole = self.whole_with_keys(backs)?;
+                    as_result(whole.call(body))
+                })
+            }
+            body @ Body::ImportExport(_) => {
                 let mut whole = self.whole_with_keys(backs)?;
                 as_result(whole.call(body))
             }
             Body::RevokeDevice(revoke) => {
                 self.engine
                     .check_revocable(&revoke.device_id, revoke.even_without_keys)?;
-                let mut whole = self.whole_with_keys(backs)?;
-                // The keys of every domain are replaced; each holder follows
-                // from the vault file with its next use.
-                as_result(whole.call(Body::RevokeDevice(revoke)))
+                self.each_time(backs, peer, "revoke a device of your vault", |backs| {
+                    let mut whole = self.whole_with_keys(backs)?;
+                    // The keys of every domain are replaced; each holder
+                    // follows from the vault file with its next use.
+                    as_result(whole.call(Body::RevokeDevice(revoke)))
+                })
             }
             Body::PairOffer(offer) => {
                 // What is wrong with the request comes before what is locked.
@@ -737,13 +1103,16 @@ impl Front {
                 }
                 // A new offer replaces one that is still waiting.
                 backs.offer = None;
-                let mut whole = self.whole_with_keys(backs)?;
-                let reply = as_result(whole.call(Body::PairOffer(offer)))?;
-                if let response::Body::PairOffered(offered) = &reply {
-                    let lifetime = Duration::from_secs(u64::from(offered.lifetime_secs));
-                    backs.offer = Some((whole, Instant::now() + lifetime + OFFER_GRACE));
-                }
-                Ok(reply)
+                let what = "add a device to your vault, or give it keys";
+                self.each_time(backs, peer, what, |backs| {
+                    let mut whole = self.whole_with_keys(backs)?;
+                    let reply = as_result(whole.call(Body::PairOffer(offer)))?;
+                    if let response::Body::PairOffered(offered) = &reply {
+                        let lifetime = Duration::from_secs(u64::from(offered.lifetime_secs));
+                        backs.offer = Some((whole, Instant::now() + lifetime + OFFER_GRACE));
+                    }
+                    Ok(reply)
+                })
             }
             Body::Shutdown(_) => {
                 self.lock(backs, None);
@@ -789,7 +1158,7 @@ impl Front {
         Ok(reply)
     }
 
-    fn pair_join(&self, join: proto::PairJoin, relay: RelayEnd) -> Reply {
+    fn pair_join(&self, peer: &Peer, join: proto::PairJoin, relay: RelayEnd) -> Reply {
         let mut backs = self.backs();
         if self.engine.exists() {
             return Err(vault_error(zp_vault::VaultError::AlreadyExists));
@@ -798,8 +1167,35 @@ impl Front {
         let password = Zeroizing::new(join.master_password.clone());
         let reply = as_result(whole.relay(request::Body::PairJoin(join), relay))?;
         self.adopt(&mut backs, whole.as_mut(), &password)?;
+        self.follow(&mut backs);
+        backs.checks.confirm(peer);
         Ok(reply)
     }
+}
+
+fn browser_not_confirmed() -> proto::Error {
+    proto::Error::new(
+        ErrorCode::CheckNeeded,
+        "confirm in ZeroPass that this browser may use your logins",
+    )
+}
+
+/// Whether the extension needs the token of its browser for `request`
+/// (ADR-0018 §3). Not for the titles and user names of a page's logins, nor
+/// for what the user confirms every time anyway.
+fn uses_token(request: &request::Body) -> bool {
+    matches!(
+        request,
+        request::Body::BridgeFill(_)
+            | request::Body::BridgeSave(_)
+            | request::Body::BridgeUpdate(_)
+            | request::Body::BridgeCompare(_)
+            | request::Body::BridgeAgentStart(_)
+            | request::Body::BridgeAgentNext(_)
+            | request::Body::BridgeAgentFill(_)
+            | request::Body::BridgeAgentTotp(_)
+            | request::Body::BridgeAgentEnd(_)
+    )
 }
 
 /// Whether a connection with `role` may make `request` (`docs/spec/ipc.md` §5).
@@ -808,7 +1204,10 @@ fn permitted(role: Role, request: &request::Body) -> bool {
         // Only the key agent may offer to answer for the hardware key store:
         // signatures from anyone else would open the hardware-bound domains
         // without the user.
-        Role::Ui => !matches!(request, request::Body::KeyAgentAttach(_)),
+        Role::Ui => !matches!(
+            request,
+            request::Body::KeyAgentAttach(_) | request::Body::BridgeCheck(_)
+        ),
         // The sync daemon moves ciphertext in and out, and nothing else.
         Role::Sync => {
             matches!(request, request::Body::Status(_)) || crate::sync::is_sync_request(request)
@@ -819,6 +1218,7 @@ fn permitted(role: Role, request: &request::Body) -> bool {
             request,
             request::Body::Status(_)
                 | request::Body::BridgeFind(_)
+                | request::Body::BridgeCheck(_)
                 | request::Body::BridgeFill(_)
                 | request::Body::BridgeTotp(_)
                 | request::Body::BridgeSave(_)
@@ -862,7 +1262,7 @@ impl Handler for Front {
             return denied();
         }
         let mut backs = self.backs();
-        self.dispatch(&mut backs, request)
+        self.dispatch(&mut backs, peer, request)
             .unwrap_or_else(response::Body::Error)
     }
 
@@ -882,7 +1282,7 @@ impl Handler for Front {
         }
         let outcome = match request {
             request::Body::PairAdmit(_) => self.pair_admit(relay),
-            request::Body::PairJoin(join) => self.pair_join(join, relay),
+            request::Body::PairJoin(join) => self.pair_join(peer, join, relay),
             request::Body::PairReceiveKeys(receive) => self.pair_receive_keys(receive, relay),
             // Not behind the lock: the agent stays attached while requests
             // are answered, and answers their questions.

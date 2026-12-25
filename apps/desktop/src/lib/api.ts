@@ -45,6 +45,46 @@ export function isCommandError(value: unknown): value is CommandError {
   );
 }
 
+/**
+ * Asks the user for the master password, to confirm something; `null` if they
+ * would not. Set by App.svelte.
+ */
+export const confirmation: {
+  ask: ((problem: string) => Promise<string | null>) | null;
+} = { ask: null };
+
+/**
+ * Runs what the daemon may want confirmed with the master password first (on a
+ * device without Windows Hello): then the user is asked for it, and `again`
+ * does it with the password.
+ */
+export async function confirmed<T>(
+  run: () => Promise<T>,
+  again: (password: string) => Promise<T> = async (password) => {
+    await invoke<void>("confirm_password", { password });
+    return run();
+  },
+): Promise<T> {
+  let problem = "";
+  let attempt = run;
+  for (;;) {
+    try {
+      return await attempt();
+    } catch (caught) {
+      const code = isCommandError(caught) ? caught.code : "";
+      const wrong = code === "WrongPassword" && attempt !== run;
+      if (confirmation.ask === null || !(wrong || (code === "PasswordNeeded" && attempt === run))) throw caught;
+      problem = wrong ? "That is not the master password." : "";
+    }
+    const password = await confirmation.ask(problem);
+    if (password === null) {
+      const cancelled: CommandError = { code: "UserCancelled", message: "Not confirmed. Nothing was done.", domain: null };
+      throw cancelled;
+    }
+    attempt = () => again(password);
+  }
+}
+
 /** A message for the user, whatever was thrown. */
 export function errorMessage(error: unknown): string {
   if (isCommandError(error)) {
@@ -164,23 +204,23 @@ export function newerNotice(count: number): string {
 
 export const items = {
   listing: (domain: DomainName) => invoke<Listing>("list_items", { domain }),
-  get: (id: string) => invoke<Details>("get_item", { id }),
-  revealPassword: (id: string) => invoke<string>("reveal_password", { id }),
-  copy: (id: string, field: CopyField) => invoke<void>("copy", { id, field }),
+  get: (id: string) => confirmed(() => invoke<Details>("get_item", { id })),
+  revealPassword: (id: string) => confirmed(() => invoke<string>("reveal_password", { id })),
+  copy: (id: string, field: CopyField) => confirmed(() => invoke<void>("copy", { id, field })),
   copyText: (text: string) => invoke<void>("copy_text", { text }),
   addLogin: (login: LoginInput) => invoke<string>("add_login", { login }),
   updateLogin: (id: string, login: LoginInput) =>
-    invoke<void>("update_login", { id, login }),
+    confirmed(() => invoke<void>("update_login", { id, login })),
   addNote: (note: NoteInput) => invoke<string>("add_note", { note }),
-  updateNote: (id: string, note: NoteInput) => invoke<void>("update_note", { id, note }),
+  updateNote: (id: string, note: NoteInput) => confirmed(() => invoke<void>("update_note", { id, note })),
   addTotp: (uri: string, loginId: string | null) =>
     invoke<string>("add_totp", { uri, loginId }),
-  delete: (id: string) => invoke<void>("delete_item", { id }),
+  delete: (id: string) => confirmed(() => invoke<void>("delete_item", { id })),
   totpCode: (id: string) => invoke<Code>("totp_code", { id }),
   generate: (options: GeneratorOptions) =>
     invoke<Generated>("generate_password", { options }),
   createRecoveryKit: (replace: boolean) =>
-    invoke<string>("create_recovery_kit", { replace }),
+    confirmed(() => invoke<string>("create_recovery_kit", { replace })),
   changeMasterPassword: (current: string, next: string) =>
     invoke<void>("change_master_password", { current, new: next }),
 };
@@ -246,10 +286,14 @@ export interface Joined {
 export const devices = {
   list: () => invoke<Device[]>("list_devices"),
   revoke: (id: string, evenWithoutKeys = false) =>
-    invoke<void>("revoke_device", { id, evenWithoutKeys }),
+    confirmed(() => invoke<void>("revoke_device", { id, evenWithoutKeys })),
   syncStatus: (start: boolean) => invoke<SyncStatus>("sync_status", { start }),
   syncNow: (seconds: number) => invoke<SyncReport>("sync_now", { seconds }),
-  pairStart: () => invoke<void>("pair_start"),
+  pairStart: () =>
+    confirmed(
+      () => invoke<void>("pair_start", { password: null }),
+      (password) => invoke<void>("pair_start", { password }),
+    ),
   pairProgress: () => invoke<PairProgress>("pair_progress"),
   pairAnswer: (approved: boolean) => invoke<void>("pair_answer", { approved }),
   pairCancel: () => invoke<void>("pair_cancel"),
@@ -293,7 +337,7 @@ export const transfer = {
   confirm: (passphrase?: string) =>
     invoke<ImportResult>("import_confirm", { passphrase: passphrase ?? null }),
   cancel: () => invoke<void>("import_cancel"),
-  export: (passphrase: string) => invoke<ExportResult>("export_vault", { passphrase }),
+  export: (passphrase: string) => confirmed(() => invoke<ExportResult>("export_vault", { passphrase })),
 };
 
 /** The recovery kit and the backups of the vault (ADR-0017). */
@@ -469,6 +513,14 @@ export const agents = {
    * another device received ends when that device syncs.
    */
   revoke: (requestId?: string) => invoke<void>("agent_revoke", { requestId: requestId ?? null }),
+};
+
+/** The browser extension, on a device without Windows Hello. */
+export const browserAccess = {
+  /** Whether it waits for the user to confirm it here, as of a second ago. */
+  waits: () => invoke<boolean>("browser_waits"),
+  /** Lets it use the logins, with the master password; without, it may not. */
+  answer: (password: string | null) => invoke<void>("browser_admit", { password }),
 };
 
 /** A record of the audit log of sign-in requests: no secret in it. */

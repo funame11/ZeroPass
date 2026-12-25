@@ -35,6 +35,11 @@ pub(crate) struct AgentLink {
     attached: Mutex<Option<Arc<Attached>>>,
     generations: AtomicU64,
     questions: AtomicU64,
+    /// What the next signature is for, as the user is told.
+    notice: Mutex<String>,
+    /// Every notice there was.
+    #[cfg(test)]
+    pub(crate) notices: Mutex<Vec<String>>,
     /// Whether no agent means no key store rather than a failure.
     absent_is_unavailable: bool,
 }
@@ -52,6 +57,20 @@ impl AgentLink {
             absent_is_unavailable: true,
             ..Self::default()
         }
+    }
+
+    /// Whether there is a key agent to ask.
+    pub(crate) fn is_attached(&self) -> bool {
+        lock(&self.attached).is_some()
+    }
+
+    /// Has the user told what the next signature is for; empty takes it back.
+    pub(crate) fn set_notice(&self, notice: String) {
+        #[cfg(test)]
+        if !notice.is_empty() {
+            lock(&self.notices).push(notice.clone());
+        }
+        *lock(&self.notice) = notice;
     }
 
     /// Uses the key agent at the other end of `relay` until it goes away. A
@@ -90,7 +109,10 @@ impl AgentLink {
 }
 
 impl KeyAgentPort for AgentLink {
-    fn ask(&self, ask: Ask) -> Outcome {
+    fn ask(&self, mut ask: Ask) -> Outcome {
+        if let Ask::Sign(sign) = &mut ask {
+            sign.notice = std::mem::take(&mut *lock(&self.notice));
+        }
         let Some(agent) = lock(&self.attached).clone() else {
             // On Windows the store is there and only the agent is missing: an
             // error, so that a vault is not created without the TOTP and

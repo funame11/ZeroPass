@@ -113,6 +113,24 @@ fn parse_id(text: &str) -> Result<Vec<u8>, Failure> {
         .collect()
 }
 
+/// Shows the daemon the token of the browser, for the request that comes with
+/// it: the browser starts this program anew every now and then. A token that
+/// does not hold any more is the request's to find out.
+fn show_token(daemon: &mut Daemon, token: &str) -> Result<(), Failure> {
+    if token.is_empty() {
+        return Ok(());
+    }
+    let check = proto::BridgeCheck {
+        token: bytes(token)?,
+        ask: false,
+        ticket: Vec::new(),
+    };
+    match daemon.call(request::Body::BridgeCheck(check)) {
+        Err(failure) if !failure.is("CheckNeeded") => Err(failure),
+        _ => Ok(()),
+    }
+}
+
 /// Answers one request of the extension.
 fn answer(daemon: &mut Daemon, request: Request) -> Result<Answer, Failure> {
     match request {
@@ -155,6 +173,23 @@ fn answer(daemon: &mut Daemon, request: Request) -> Result<Answer, Failure> {
                 totp: state(proto::Domain::Totp).available,
                 passkeys: state(proto::Domain::Passkey).available,
             })
+        }
+        Request::Check { ticket } => {
+            // Windows Hello asks the user.
+            let _agent = zp_client::KeyAgent::start(&daemon.vault, KeyStoreChoice::Platform)
+                .map_err(|error| Failure::from_client(&error))?;
+            let check = proto::BridgeCheck {
+                token: Vec::new(),
+                ask: true,
+                ticket: bytes(&ticket)?,
+            };
+            match daemon.call(request::Body::BridgeCheck(check))? {
+                response::Body::BridgeChecked(checked) => Ok(Answer::Checked {
+                    token: Zeroizing::new(base64url::encode(&checked.token)),
+                    ticket: base64url::encode(&checked.ticket),
+                }),
+                _ => Err(unexpected()),
+            }
         }
         Request::Find { origin, top } => {
             let find = proto::BridgeFind {
@@ -492,7 +527,16 @@ fn run() -> io::Result<()> {
     let mut output = io::stdout().lock();
     while let Some(bytes) = frame::read(&mut input)? {
         let reply = match serde_json::from_slice::<message::Envelope>(&bytes) {
-            Ok(envelope) => message::Reply::new(envelope.id, answer(&mut daemon, envelope.request)),
+            Ok(envelope) => {
+                // Asking for the state needs no token, and works without a
+                // daemon.
+                let shown = match envelope.request {
+                    Request::Status | Request::OpenApp | Request::Check { .. } => Ok(()),
+                    _ => show_token(&mut daemon, envelope.token.as_str()),
+                };
+                let outcome = shown.and_then(|()| answer(&mut daemon, envelope.request));
+                message::Reply::new(envelope.id, outcome)
+            }
             Err(error) => message::Reply::new(
                 message::id_of(&bytes),
                 Err(Failure::new(

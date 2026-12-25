@@ -247,10 +247,7 @@ impl StreamServer {
         handler: &H,
     ) -> Result<(), IpcError> {
         let peer = Peer {
-            process: PeerProcess {
-                pid: None,
-                executable: None,
-            },
+            process: PeerProcess::UNKNOWN,
             role: self.role,
         };
         converse(stream, &peer, handler, &self.daemon_version, &self.relays).map(drop)
@@ -443,7 +440,7 @@ mod tests {
         let who = |role, pid| Peer {
             process: PeerProcess {
                 pid: Some(pid),
-                executable: None,
+                ..PeerProcess::UNKNOWN
             },
             role,
         };
@@ -518,10 +515,7 @@ mod tests {
 
     fn peer(role: Role) -> Peer {
         Peer {
-            process: PeerProcess {
-                pid: None,
-                executable: None,
-            },
+            process: PeerProcess::UNKNOWN,
             role,
         }
     }

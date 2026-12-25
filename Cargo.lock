@@ -6777,6 +6777,7 @@ version = "0.0.0"
 dependencies = [
  "clap",
  "prost",
+ "sha2 0.11.1",
  "tempfile",
  "zeroize",
  "zp-crypto",

@@ -73,10 +73,10 @@ pub(super) fn pair(
     out: &mut impl Write,
 ) -> CliResult<()> {
     let mut remote = Remote::open(vault_path, choice)?;
-    // Admitting a device hands over every vault key, so every domain of the
-    // vault must be unlocked. The daemon keeps them unlocked from the moment it
-    // hands out the code until the device is admitted or the code expires.
-    remote.unlock_every_domain()?;
+    // Admitting a device hands over every vault key: the user confirms it, and
+    // the daemon keeps the keys ready from the moment it hands out the code
+    // until the device is admitted or the code expires.
+    remote.ready_to_confirm()?;
     let input = &remote.input;
     let admitted = pairing::admit(
         vault_path,
