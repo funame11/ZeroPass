@@ -49,7 +49,7 @@ fn dialog(app: &AppHandle) -> rfd::FileDialog {
 /// Shows a file dialog and waits for the user's choice. On Windows, here, on
 /// the worker thread of the command. Elsewhere on the main thread, the one
 /// GTK (Linux) and AppKit (macOS) run their windows on; this thread waits.
-fn ask<T: Send + 'static>(
+pub(crate) fn ask<T: Send + 'static>(
     app: &AppHandle,
     show: impl FnOnce(rfd::FileDialog) -> T + Send + 'static,
 ) -> CommandResult<T> {
@@ -133,7 +133,7 @@ pub(crate) async fn import_choose(app: AppHandle) -> CommandResult<Preview> {
     .await
 }
 
-fn file_name(path: &std::path::Path) -> String {
+pub(crate) fn file_name(path: &std::path::Path) -> String {
     path.file_name().map_or_else(
         || path.display().to_string(),
         |name| name.to_string_lossy().into_owned(),

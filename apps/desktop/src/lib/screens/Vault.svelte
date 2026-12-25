@@ -8,8 +8,11 @@
     isCommandError,
     items,
     newerNotice,
+    recovery,
+    recoveryAdvice,
     type AppInfo,
     type Details,
+    type RecoveryStatus,
     type Status,
     type Summary,
   } from "../api";
@@ -49,6 +52,16 @@
   let mode = $state<"view" | "new" | "edit">("view");
   let error = $state("");
   let search: HTMLInputElement | undefined = $state();
+  let recoverable: RecoveryStatus | null = $state(null);
+  let advice = $derived(recoverable ? recoveryAdvice(recoverable) : "");
+
+  async function loadRecovery() {
+    try {
+      recoverable = await recovery.status();
+    } catch {
+      // Told on the settings screen, where it can be tried again.
+    }
+  }
 
   let kindOf = $derived(section === "notes" ? "note" : "login");
   let shown = $derived(
@@ -99,6 +112,7 @@
     query = "";
     // What other devices changed shows when the user looks.
     if (next === "logins" || next === "notes") void load();
+    if (next === "settings") void loadRecovery();
   }
 
   async function saved(id: string) {
@@ -120,11 +134,15 @@
 
   /** How often the list is read again: other devices change the vault too. */
   const RELOAD_MS = 10_000;
+  /** How often it is asked whether the vault could be recovered. */
+  const RECOVERY_MS = 10 * 60_000;
   /** How recently the user must have been active for a background reload. */
   const ACTIVE_MS = 60_000;
 
   onMount(() => {
     void load();
+    void loadRecovery();
+    const recoveryTimer = setInterval(() => void loadRecovery(), RECOVERY_MS);
     const keys = (event: KeyboardEvent) => {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "f" && listed) {
         event.preventDefault();
@@ -142,6 +160,7 @@
     window.addEventListener("keydown", keys);
     window.addEventListener("focus", onFocus);
     return () => {
+      clearInterval(recoveryTimer);
       clearInterval(timer);
       window.removeEventListener("keydown", keys);
       window.removeEventListener("focus", onFocus);
@@ -184,7 +203,7 @@
             {entry.label}
             {#if entry.id === "logins"}<span class="count">{logins.length}</span>{/if}
             {#if entry.id === "notes"}<span class="count">{all.length - logins.length}</span>{/if}
-            {#if entry.id === "settings" && !status.has_recovery_kit}<span class="dot" title="No recovery kit yet"></span>{/if}
+            {#if entry.id === "settings" && advice}<span class="dot" title={advice}></span>{/if}
           </button>
         </li>
       {/each}
@@ -239,10 +258,10 @@
   {/if}
 
   <main class="content">
-    {#if !status.has_recovery_kit && section !== "settings"}
+    {#if advice && section !== "settings"}
       <p class="notice warn banner">
-        This vault has no recovery kit yet.
-        <button class="link" onclick={() => choose("settings")}>Make one in Settings</button>
+        <span>{advice}</span>
+        <button class="link" onclick={() => choose("settings")}>Open Settings</button>
       </p>
     {/if}
     {#if error}
@@ -265,7 +284,13 @@
     {:else if section === "devices"}
       <Devices {onchanged} />
     {:else if section === "settings"}
-      <Settings {status} {info} {onchanged} />
+      <Settings
+        {status}
+        {info}
+        recovery={recoverable}
+        onstate={(found) => (recoverable = found)}
+        {onchanged}
+      />
     {:else if mode === "new"}
       {#if section === "notes"}
         {#key "new-note"}
@@ -467,6 +492,7 @@
     color: inherit;
     font-weight: 600;
     text-decoration: underline;
+    white-space: nowrap;
     cursor: pointer;
   }
 

@@ -4,10 +4,15 @@ import {
   agentOutcome,
   domainState,
   errorMessage,
+  groupsMatch,
   isCommandError,
   minutesLeft,
+  openBackupError,
+  pickGroups,
+  recoveryAdvice,
   updateWords,
   type AgentRecord,
+  type RecoveryStatus,
   type Status,
 } from "./api";
 
@@ -43,6 +48,54 @@ describe("status", () => {
     expect(domainState(status, "password")?.unlocked).toBe(true);
     expect(domainState(status, "totp")?.unlocked).toBe(false);
     expect(domainState(status, "passkey")).toBeUndefined();
+  });
+});
+
+describe("recovery", () => {
+  const key = Array.from({ length: 11 }, (_, index) => `${"0123456789A"[index]}BCD1`).join("-");
+
+  it("asks for two different groups of the key", () => {
+    for (let round = 0; round < 200; round += 1) {
+      const [first, second] = pickGroups(key);
+      expect(first).toBeGreaterThanOrEqual(0);
+      expect(second).toBeLessThan(11);
+      expect(first).toBeLessThan(second);
+    }
+  });
+
+  it("reads the groups as a person writes them", () => {
+    expect(groupsMatch(key, [0, 10], ["0BCD1", "ABCD1"])).toBe(true);
+    expect(groupsMatch(key, [0, 10], [" obcdl ", "abcdi"])).toBe(true);
+    expect(groupsMatch(key, [0, 10], ["ABCD1", "0BCD1"])).toBe(false);
+    expect(groupsMatch(key, [0, 10], ["0BCD1", ""])).toBe(false);
+  });
+
+  const good: RecoveryStatus = {
+    kit: { created_ms: 1, device_name: "PC", this_device: true, usable: true },
+    earlier_kit: false,
+    not_covered: [],
+    backup: { folder: null, there: false, last_ms: null, up_to_date: false, overdue: false },
+  };
+
+  it("says what is missing, the most important first", () => {
+    expect(recoveryAdvice(good)).toBe("");
+    expect(recoveryAdvice({ ...good, kit: null })).toContain("no recovery kit yet");
+    expect(recoveryAdvice({ ...good, kit: null, earlier_kit: true })).toContain("earlier version");
+    const revoked = { ...good, kit: { ...good.kit!, usable: false }, not_covered: ["totp" as const] };
+    expect(recoveryAdvice(revoked)).toContain("PC");
+    expect(recoveryAdvice({ ...good, not_covered: ["totp", "passkey"] })).toContain(
+      "one-time codes and passkeys",
+    );
+    const late = { ...good.backup, folder: "E:\\", overdue: true };
+    expect(recoveryAdvice({ ...good, backup: late })).toContain("No backup");
+    expect(recoveryAdvice({ ...good, backup: { ...late, last_ms: 1 } })).toContain("last backup");
+  });
+
+  it("tells a wrong key from a wrong file", () => {
+    const error = (code: string) => ({ code, message: "m", domain: null });
+    expect(openBackupError(error("BackupNotOpened"))).toContain("does not open");
+    expect(openBackupError(error("NotABackup"))).toContain("not a ZeroPass backup");
+    expect(openBackupError(error("Internal"))).toBe("m");
   });
 });
 

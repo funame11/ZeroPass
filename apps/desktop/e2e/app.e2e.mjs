@@ -9,7 +9,7 @@
 // development-only software key store (no Windows Hello prompt), and the
 // daemon is stopped at the end.
 
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -23,7 +23,28 @@ const TOTP_URI =
   "otpauth://totp/Example:alice?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ&issuer=Example";
 
 const dir = mkdtempSync(join(tmpdir(), "zeropass-e2e-"));
-const vault = join(dir, "e2e.zpvault");
+// In directories of their own: what ZeroPass remembers about the backups of a
+// vault lies beside the vault's directory.
+const vault = join(dir, "first", "Vault", "e2e.zpvault");
+const restoredVault = join(dir, "second", "Vault", "e2e.zpvault");
+const backups = join(dir, "backups");
+for (const made of [join(vault, ".."), join(restoredVault, ".."), backups]) mkdirSync(made, { recursive: true });
+// The file dialogs cannot be used from here: this folder is chosen.
+process.env.ZEROPASS_E2E_BACKUPS = backups;
+let recoveryKey = "";
+
+/** Writes the recovery key down: enters the two groups the page asks for. */
+async function confirmKey(page, button, key) {
+  await button("I have written it down").click();
+  const groups = key.trim().split("-");
+  const inputs = page.locator(".groups label");
+  for (let index = 0; index < 2; index += 1) {
+    const label = (await inputs.nth(index).locator("span").textContent()) ?? "";
+    const group = Number(label.replace("Group ", "")) - 1;
+    await inputs.nth(index).locator("input").fill(groups[group].toLowerCase());
+  }
+  await button("Confirm").click();
+}
 
 let app;
 try {
@@ -53,10 +74,17 @@ try {
   await step("a recovery kit is made and its key shown once", async () => {
     await page.getByRole("button", { name: /^Settings/ }).click();
     await button("Make a recovery kit").click();
-    const key = await page.getByLabel("recovery key").textContent();
-    expect(key && key.trim().length >= 20, `recovery key looks wrong: ${key}`);
+    recoveryKey = (await page.getByLabel("recovery key").textContent()) ?? "";
+    expect(recoveryKey.trim().split("-").length === 11, `recovery key looks wrong: ${recoveryKey}`);
+    // What is not on the paper is noticed.
     await button("I have written it down").click();
-    await page.getByText("This vault has a recovery kit.").waitFor();
+    for (const input of await page.locator(".groups input").all()) await input.fill("ZZZZZ");
+    await button("Confirm").click();
+    await page.getByText("That is not what the recovery key says.").waitFor();
+    await button("Show the key again").click();
+    await confirmKey(page, button, recoveryKey);
+    await page.getByText("The recovery key on your paper is right.").waitFor();
+    await page.getByText("This vault has a recovery kit, made on").waitFor();
   });
 
   let generated = "";
@@ -205,13 +233,69 @@ try {
     await page.waitForFunction(() => document.querySelectorAll("ul.items li").length === 1);
   });
 
+  await step("a backup is made in the chosen folder", async () => {
+    await page.getByRole("button", { name: /^Settings/ }).click();
+    await button("Choose a folder…").click();
+    await page.getByText("Backed up to").waitFor();
+    await page.getByText("(nothing changed since)").waitFor();
+    const files = readdirSync(backups);
+    expect(files.length === 1 && files[0].endsWith(".zpbackup"), `backups: ${files}`);
+    await shot("5-backup");
+  });
+
+  await step("the recovery kit is checked against the backup", async () => {
+    await button("Check my recovery kit…").click();
+    await button("Choose a backup file…").click();
+    await page.getByLabel("Recovery key (from the paper)").fill("not a recovery key");
+    await button("Open the backup").click();
+    await page.getByRole("alert").waitFor();
+    await page.getByLabel("Recovery key (from the paper)").fill(recoveryKey);
+    await button("Open the backup").click();
+    await page.getByText("The recovery key opens this backup.").waitFor();
+    await page.getByText("Logins and secure notes: 1").waitFor();
+    await button("Close").click();
+  });
+
   await step("locking returns to the unlock screen", async () => {
     await button("Lock").click();
     await page.getByRole("heading", { name: "ZeroPass is locked" }).waitFor();
   });
 
+  await step("a forgotten master password is set anew with the recovery key", async () => {
+    await button("I forgot the master password").click();
+    await page.getByLabel("Recovery key", { exact: true }).fill(recoveryKey);
+    await page.getByLabel(/^New master password/).fill(PASSWORD);
+    await page.getByLabel("Repeat the new master password").fill(PASSWORD);
+    await button("Set the password").click();
+    await page.locator("ul.items").getByText("Example Bank").waitFor();
+  });
+
   await step("the page reported no errors (CSP or otherwise)", async () => {
     expect(consoleProblems.length === 0, consoleProblems.join("\n"));
+  });
+  await app.close();
+  app = undefined;
+
+  // Another computer: only the backup and the paper are there.
+  app = await launch(restoredVault, join(dir, "webview-restored"));
+  const second = app.page;
+  const press = app.button;
+
+  await step("the vault is restored from the backup", async () => {
+    await press("Restore from a backup").click();
+    await press("Choose a backup file…").click();
+    await second.getByLabel("Recovery key (from the paper)").fill(recoveryKey);
+    await press("Open the backup").click();
+    await second.getByText("The recovery key opens this backup.").waitFor();
+    await picture(second, "6-restore");
+    await second.getByLabel("This device's name").fill("Second PC");
+    await second.getByLabel(/^New master password/).fill(NEW_PASSWORD);
+    await second.getByLabel("Repeat the master password").fill(NEW_PASSWORD);
+    await second.getByRole("button", { name: "Restore", exact: true }).click();
+    await second.locator("ul.items").getByText("Example Bank").waitFor();
+    await second.getByRole("button", { name: /^Settings/ }).click();
+    await second.getByText("This vault has a recovery kit, made on").waitFor();
+    expect(app.problems.length === 0, app.problems.join("\n"));
   });
 } catch (error) {
   failed(error);

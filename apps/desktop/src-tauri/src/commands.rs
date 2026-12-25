@@ -102,7 +102,7 @@ impl From<proto::StatusReply> for Status {
     }
 }
 
-fn status_of(reply: response::Body) -> CommandResult<Status> {
+pub(crate) fn status_of(reply: response::Body) -> CommandResult<Status> {
     match reply {
         response::Body::Status(status) => Ok(status.into()),
         _ => Err(unexpected()),

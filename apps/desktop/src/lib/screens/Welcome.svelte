@@ -1,6 +1,7 @@
 <script lang="ts">
   import { api, errorMessage, isCommandError, MIN_MASTER_PASSWORD_CHARS, type Status } from "../api";
   import Join from "../components/Join.svelte";
+  import Restore from "../components/Restore.svelte";
 
   let {
     vaultPath,
@@ -13,6 +14,7 @@
   } = $props();
 
   let joining = $state(false);
+  let restoring = $state(false);
 
   let password = $state("");
   let again = $state("");
@@ -60,6 +62,10 @@
   {#if joining}
   <div class="card panel">
     <Join {onjoined} oncancel={() => (joining = false)} />
+  </div>
+  {:else if restoring}
+  <div class="card panel">
+    <Restore onrestored={oncreated} oncancel={() => (restoring = false)} />
   </div>
   {:else}
   <form class="card panel" onsubmit={create}>
@@ -130,8 +136,8 @@
     {/if}
 
     <p class="muted small">
-      The master password cannot be recovered. After this, create a recovery
-      kit and keep it somewhere safe.
+      Nobody can tell you a forgotten master password. After this, make a
+      recovery kit and choose a folder for backups in Settings.
     </p>
 
     <button class="button primary" type="submit" disabled={!ready}>
@@ -139,6 +145,9 @@
     </button>
     <button class="button ghost" type="button" onclick={() => (joining = true)} disabled={busy}>
       Join a vault from another device instead
+    </button>
+    <button class="button ghost" type="button" onclick={() => (restoring = true)} disabled={busy}>
+      Restore from a backup
     </button>
     <p class="muted small path" title={vaultPath}>{vaultPath}</p>
   </form>
