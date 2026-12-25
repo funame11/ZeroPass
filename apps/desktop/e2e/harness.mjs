@@ -111,7 +111,9 @@ export async function launch(vault, dataDir) {
   const context = browser.contexts()[0];
   let page = context.pages()[0];
   for (let attempt = 0; !page; attempt += 1) {
-    if (attempt > 100) throw new Error("the webview has no page");
+    // Its port opens before the page is there, which also takes a while on a
+    // fresh machine.
+    if (attempt > 600) throw new Error("the webview has no page");
     await sleep(100);
     page = context.pages()[0];
   }
