@@ -75,6 +75,8 @@ opened through `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS`, which WebView2 reads
 from the environment (see ADR-0009 for what that means for same-user
 programs), and, because some WebView2 versions ignore that variable, through
 `ZEROPASS_E2E_CDP_PORT`, which only development builds read.
+`ZEROPASS_E2E_BACKUPS`, also read only by development builds, names the folder
+that stands in for the answers of the file dialogs, which a test cannot click.
 
 Known `npm audit` findings below that level: `deepmerge` (low; prototype
 pollution in merging objects) inside `@sveltejs/vite-plugin-svelte`, which
