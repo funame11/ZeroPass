@@ -58,7 +58,7 @@ or, for clients configured with JSON:
 { "mcpServers": { "zeropass": { "command": "C:\\Program Files\\ZeroPass\\zp-broker.exe" } } }
 ```
 
-The browser the agent drives needs the ZeroPass extension. Do not let the agent run JavaScript in that browser's pages, read its network traffic or reach its DevTools, and lock your vault before giving an agent a shell: any of these could let it read what ZeroPass fills in or keeps.
+The browser the agent drives needs the ZeroPass extension. The first sign-in after that browser starts asks you to confirm the browser too. Do not let the agent run JavaScript in its pages, read its network traffic or reach its DevTools: any of these could let it read what ZeroPass fills in. An agent with a shell gets no secret from ZeroPass unless you confirm; to keep it apart for certain, run it as another user of the computer or in a sandbox.
 
 Every request is recorded. To see them, and to end one that waits, was approved, or is signing in, open **AI sign-ins** in the desktop application (or **Devices → AI sign-in requests** on a paired phone), or run `zp-cli agent log` and `zp-cli agent revoke <ID>` (`--all` for every open request). Locking the vault ends them too.
 
