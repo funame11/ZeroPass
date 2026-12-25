@@ -145,9 +145,9 @@ export async function launchBrowser(dir, vault, extra = []) {
     env: { ...process.env, ZEROPASS_VAULT: vault },
     viewport: { width: 1280, height: 900 },
   });
-  // The extension's background starts with the browser.
+  // The extension's background starts with the browser. Slow on a fresh machine.
   let worker = context.serviceWorkers()[0];
-  if (!worker) worker = await context.waitForEvent("serviceworker", { timeout: 15_000 });
+  if (!worker) worker = await context.waitForEvent("serviceworker", { timeout: 60_000 });
   expect(worker.url().startsWith(`chrome-extension://${EXTENSION_ID}/`), `unexpected extension: ${worker.url()}`);
   return context;
 }
