@@ -39,6 +39,14 @@ pub enum Problem {
     NoRecoveryKit,
     /// A recovery kit exists; replacing it invalidates the old one.
     RecoveryKitExists,
+    /// The device that made the recovery kit was revoked: a new kit is needed.
+    RecoveryKitRevoked,
+    /// The file is not a backup.
+    NotABackup,
+    /// A newer version of ZeroPass made the backup.
+    UnsupportedBackup,
+    /// The recovery key does not open the backup, or the file is damaged.
+    BackupNotOpened,
     /// The pairing code is malformed, expired or of the wrong kind.
     BadCode,
     /// The input cannot be used.
@@ -108,6 +116,10 @@ fn problem_of(code: ErrorCode) -> Problem {
         ErrorCode::WrongRecoveryKey => Problem::WrongRecoveryKey,
         ErrorCode::NoRecoveryKit => Problem::NoRecoveryKit,
         ErrorCode::RecoveryKitExists => Problem::RecoveryKitExists,
+        ErrorCode::RecoveryKitRevoked => Problem::RecoveryKitRevoked,
+        ErrorCode::NotABackup => Problem::NotABackup,
+        ErrorCode::UnsupportedBackup => Problem::UnsupportedBackup,
+        ErrorCode::BackupNotOpened => Problem::BackupNotOpened,
         ErrorCode::InvalidInput | ErrorCode::WrongItemKind | ErrorCode::BadRequest => {
             Problem::InvalidInput
         }

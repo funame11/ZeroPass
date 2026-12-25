@@ -76,7 +76,7 @@ fun App(model: VaultModel, scan: Scanner) {
             modifier = Modifier.semantics { testTagsAsResourceId = BuildConfig.DEBUG },
             topBar = { TopAppBar(title = { Text("ZeroPass") }) },
             bottomBar = {
-                if (state.unlocked) {
+                if (state.unlocked && state.kit == null) {
                     NavigationBar {
                         for ((tab, label) in TABS) {
                             NavigationBarItem(
@@ -98,7 +98,9 @@ fun App(model: VaultModel, scan: Scanner) {
                 }
                 Box(Modifier.weight(1f)) {
                     val status = state.status
+                    val kit = state.kit
                     when {
+                        kit != null -> KitScreen(model, kit)
                         status == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
                         !status.exists -> StartScreen(model, scan)
                         !state.unlocked -> UnlockScreen(model)
@@ -185,6 +187,11 @@ fun Lines(lines: List<String>) {
 @Composable
 private fun StartScreen(model: VaultModel, scan: Scanner) {
     var joining by rememberSaveable { mutableStateOf(false) }
+    var restoring by rememberSaveable { mutableStateOf(false) }
+    if (restoring) {
+        RestoreScreen(model) { restoring = false }
+        return
+    }
     var password by remember { mutableStateOf("") }
     var repeated by remember { mutableStateOf("") }
     var name by rememberSaveable { mutableStateOf(VaultModel.defaultName) }
@@ -197,7 +204,7 @@ private fun StartScreen(model: VaultModel, scan: Scanner) {
             if (joining) {
                 "On the other device, choose “Add a device” to show a code. This phone gets its own master password."
             } else {
-                "The master password opens your logins on this phone. Nobody can reset it. A vault made on a phone cannot be backed up yet, and no other device can join it. If you have a computer, create the vault there and join it from this phone."
+                "The master password opens your logins on this phone. Only a recovery key can replace a forgotten one, so make a recovery kit in the settings right after this. No other device can join a vault that is on a phone only: if you have a computer, create the vault there and join it from this phone."
             },
         )
         PlainField(name, { name = it }, "Name of this phone", "name")
@@ -221,12 +228,20 @@ private fun StartScreen(model: VaultModel, scan: Scanner) {
                 Text("Join a vault from another device instead")
             }
         }
+        TextButton(onClick = { restoring = true }, modifier = Modifier.testTag("restore-instead")) {
+            Text("Restore from a backup")
+        }
     }
 }
 
 @Composable
 private fun UnlockScreen(model: VaultModel) {
     var password by remember { mutableStateOf("") }
+    var forgotten by rememberSaveable { mutableStateOf(false) }
+    if (forgotten) {
+        ResetPasswordScreen(model) { forgotten = false }
+        return
+    }
     Page {
         Text("Locked", style = MaterialTheme.typography.headlineSmall)
         SecretField(password, { password = it }, "Master password", "unlock-password")
@@ -242,5 +257,8 @@ private fun UnlockScreen(model: VaultModel) {
             Spacer(Modifier.width(12.dp))
         }
         Spacer(Modifier.height(8.dp))
+        TextButton(onClick = { forgotten = true }, modifier = Modifier.testTag("forgot-password")) {
+            Text("I forgot the master password")
+        }
     }
 }

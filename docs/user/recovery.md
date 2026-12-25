@@ -13,7 +13,7 @@ The recovery key and a backup work together: neither opens anything alone. Keep 
 
 ### Make a recovery kit
 
-1. On a computer of the vault, choose **Settings > Recovery kit > Make a recovery kit** (or run `zp-cli recovery-kit`). The computer must have every part of the vault: Windows Hello confirms for your one-time codes and passkeys.
+1. On any device of the vault, choose **Settings > Recovery kit > Make a recovery kit** (or run `zp-cli recovery-kit`). The device must have every part of the vault: Windows Hello, or the phone's screen lock or biometrics, confirms for your one-time codes and passkeys.
 2. Write the recovery key down on paper. It is shown only once. Do not take a photo of it or save it in a file.
 3. Choose **I have written it down** and enter the two groups ZeroPass asks for. This finds a slip of the pen while it can still be corrected.
 
@@ -34,15 +34,18 @@ In **Settings > Backups**, choose **Choose a folder…** and pick a folder on an
 
 **Settings > Backups > Check my recovery kit…** (or `zp-cli check-backup <file>`) opens a backup with the key on your paper and counts what would come back. It changes nothing. Do this once after you set everything up, and again from time to time.
 
-### Phones
+### On a phone
 
-A phone cannot make a recovery kit or a backup yet. The backups of a computer of the same vault hold everything the phone has synced with it. **A vault that is on a phone only has no backup**: if you have a computer, create the vault there, join it from the phone, and make the kit and the backups on the computer.
+The same is under **Settings** in the phone app: make the recovery kit, choose a folder for backups, and check them. ZeroPass makes the daily backup there in the background, also while the vault is locked.
+
+- **A folder on the phone itself is lost with the phone.** Choose one on a memory card or a USB drive, or copy the backup files to a computer from time to time. Android may also offer folders of cloud apps you have installed. A backup shows nothing without the recovery key, but it is that app, not ZeroPass, that sends it.
+- One device that makes backups is enough: any backup holds what that device has, and what it synced from the others.
 
 ## When something goes wrong
 
 ### You forgot the master password of one device
 
-- **On a computer, with the recovery key**: on the unlock screen, choose **I forgot the master password**, and enter the recovery key and a new master password (or run `zp-cli reset-password`). You need no backup. Nothing else changes.
+- **With the recovery key**: on the unlock screen, choose **I forgot the master password**, and enter the recovery key and a new master password (or run `zp-cli reset-password`). You need no backup. Nothing else changes.
 - **Without the recovery key, if another device of the vault still opens**: set this one up again from it. Each device has its own master password, so you choose a new one when it joins. ZeroPass syncs even while it is locked: leave this device near another one of the vault for a while first, so that its latest changes get there.
   - **Windows**: [put the vault file aside](#put-the-vault-file-aside). Open ZeroPass, choose **Join a vault from another device instead**, and give this device a new name. Once it has joined and synced, revoke the entry with the old name on another device (**Devices > Revoke**), and delete the file you put aside.
   - **Android**: if you can still unlock the app, choose **Settings > Delete the vault on this phone**; if not, clear the app's storage in Android's settings (Apps > ZeroPass > Storage). Then join again, and revoke the phone's old entry on another device.
@@ -58,7 +61,7 @@ If it was your only device, [restore from a backup](#restore-from-a-backup).
 Your one-time codes and passkeys are locked with a key that Windows Hello (on Android, the Keystore with the screen lock) keeps. That key can be lost: when Windows Hello is removed or set up anew, Windows is reinstalled, the TPM is cleared, or the phone's screen lock is removed. Then this device can no longer open its one-time codes and passkeys. Its logins and notes still open with the master password.
 
 - **If another device has them**, set this device up again from it: as in [You forgot the master password of one device](#you-forgot-the-master-password-of-one-device) without the recovery key, after setting up Windows Hello (or a screen lock) again. **Get the keys** does not help here: it is for a device that never had these keys.
-- **If no other device has them**, on a computer: set up Windows Hello again, choose **Settings > Backups > Back up now** (making a backup does not need the lost key), check that the new backup opens with your recovery key, [put the vault file aside](#put-the-vault-file-aside) and [restore from the backup](#restore-from-a-backup). It binds them to the new Windows Hello.
+- **If no other device has them**: set up Windows Hello (or the screen lock) again, choose **Settings > Backups > Back up now** (making a backup does not need the lost key), check that the new backup opens with your recovery key, [put the vault file aside](#put-the-vault-file-aside) (on a phone: **Settings > Delete the vault on this phone**, once the backup is somewhere else too) and [restore from the backup](#restore-from-a-backup). It binds them to the new Windows Hello or screen lock.
 
 ### You lost every device, or the vault file is damaged
 
@@ -68,7 +71,7 @@ Your one-time codes and passkeys are locked with a key that Windows Hello (on An
 
 If another device of the vault still opens, join from it instead: restoring removes every earlier device from the vault.
 
-1. Install ZeroPass, on the same computer or a new one. Set up Windows Hello first, so that your one-time codes and passkeys come back too.
+1. Install ZeroPass, on the same device or a new one: a backup of a computer opens on a phone too, and the other way round. Set up Windows Hello (on a phone: a screen lock) first, so that your one-time codes and passkeys come back too.
 2. Open ZeroPass and choose **Restore from a backup**. (If it shows a vault instead, [put the vault file aside](#put-the-vault-file-aside) first.)
 3. Choose the newest backup file (`.zpbackup`) and enter the recovery key: upper or lower case, with or without the dashes; `O` counts as `0`, `I` and `L` as `1`. ZeroPass shows when and on which device the backup was made and what it holds. Nothing has changed yet.
 4. Choose a new master password and **Restore**.
@@ -78,9 +81,9 @@ On the command line: `zp-cli restore <file>`.
 
 What restoring changes:
 
-- This computer becomes a new device of the vault. Every device the vault had before is revoked in it, and the vault's keys are replaced. If some of your other devices still exist, they no longer sync with it: before you set each of them up again, move anything it holds that the backup did not (an encrypted export from it, imported into the restored vault).
+- This device becomes a new device of the vault. Every device the vault had before is revoked in it, and the vault's keys are replaced. If some of your other devices still exist, they no longer sync with it: before you set each of them up again, move anything it holds that the backup did not (an encrypted export from it, imported into the restored vault).
 - The recovery key on your paper stays good. Use the same one from now on.
-- Without Windows Hello, only your logins and notes can come back on this computer. The backup still holds the rest: keep it, and restore from it where Windows Hello is set up.
+- Without Windows Hello or a screen lock, only your logins and notes can come back on this device. The backup still holds the rest: keep it, and restore from it where one of them is set up.
 
 ### Put the vault file aside
 

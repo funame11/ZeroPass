@@ -14,6 +14,7 @@ class ZeroPassApp : Application() {
         if (isolated()) return
         registerActivityLifecycleCallbacks(Prompts)
         SyncWorker.schedule(this)
+        BackupWorker.schedule(this)
     }
 
     private fun isolated(): Boolean =

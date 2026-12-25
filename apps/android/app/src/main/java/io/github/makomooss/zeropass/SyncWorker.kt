@@ -21,17 +21,16 @@ class SyncWorker(context: Context, parameters: WorkerParameters) : Worker(contex
         if (!Vault.file(context).exists()) return Result.success()
         val lines = mutableListOf<String>()
         try {
-            val synced = Nearby.sync(context, Vault.client(context)) { line ->
-                Log.i(TAG, "background sync: $line")
-                lines += line
+            val synced = Vault.inBackground(context) { client ->
+                Nearby.sync(context, client) { line ->
+                    Log.i(TAG, "background sync: $line")
+                    lines += line
+                }
             }
             SyncRecord.save(context, synced, lines.lastOrNull())
         } catch (error: Exception) {
             Log.w(TAG, "background sync failed", error)
             SyncRecord.save(context, 0, error.message)
-        } finally {
-            // Nobody is looking: let the vault process go, keys and all.
-            if (Prompts.foreground == null) Vault.close()
         }
         return Result.success()
     }

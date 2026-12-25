@@ -189,23 +189,7 @@ fun SettingsTab(model: VaultModel) {
         Text("Settings", style = MaterialTheme.typography.headlineSmall)
         Button(onClick = model::lock, modifier = Modifier.testTag("lock")) { Text("Lock now") }
 
-        // No recovery kit here: it opens copies of this phone's vault file
-        // only, and that file cannot be copied out (docs/spec/crypto.md §8).
-        Text("Backup", style = MaterialTheme.typography.titleMedium)
-        Text(
-            when {
-                // The list is not here yet: this phone is always on it.
-                state.devices.isEmpty() -> "This phone cannot make a backup yet."
-                state.devices.any { it.state == DeviceState.ACTIVE } ->
-                    "This phone cannot make a backup yet. Your other devices are the backup of this vault. On a computer of the vault, also make a recovery kit and a copy of its vault file."
-                else ->
-                    "This vault is on this phone only, and cannot be backed up yet. If you lose the phone or forget the master password, everything in it is gone. Keep another way into the accounts that matter."
-            },
-            modifier = Modifier.testTag("backup"),
-        )
-        if (state.status?.hasRecoveryKit == true) {
-            Text("A recovery key you made on this phone earlier opens nothing: do not rely on it.")
-        }
+        RecoverySection(model)
 
         Text("Master password", style = MaterialTheme.typography.titleMedium)
         SecretField(current, { current = it }, "Current master password", "current-password")

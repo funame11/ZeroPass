@@ -13,6 +13,7 @@ use std::thread;
 
 use zeroize::Zeroizing;
 use zp_crypto::seal_to;
+use zp_ipc::backup::{fetch_backup, send_backup};
 use zp_ipc::proto::{
     self, IMAGE_CHUNK, KeyStoreProblem, key_agent_reply::Outcome, key_agent_request::Ask, new_item,
     request, response,
@@ -131,6 +132,71 @@ impl VaultStatus {
             has_recovery_kit: reply.has_recovery_kit,
         }
     }
+}
+
+/// The recovery kit of the vault (ADR-0017).
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct RecoveryKitInfo {
+    /// When it was made, by the clock of its maker (milliseconds since 1970).
+    pub created_ms: u64,
+    /// The device that made it.
+    pub device_name: String,
+    /// Whether that is this device.
+    pub this_device: bool,
+    /// Whether it is still used: not if its maker was revoked.
+    pub usable: bool,
+}
+
+/// Whether the vault could be recovered.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct RecoveryInfo {
+    /// The recovery kit, if there is one.
+    pub kit: Option<RecoveryKitInfo>,
+    /// Whether there is a kit of the earlier form, which opens no backup.
+    pub earlier_kit: bool,
+    /// The domains the kit does not cover: a new one is needed.
+    pub not_covered: Vec<Domain>,
+    /// Names what a backup made now would hold (hexadecimal); empty if none
+    /// can be made. Equal to [`BackupFile::state`] of the last backup if
+    /// nothing changed since.
+    pub backup_state: String,
+}
+
+/// A backup, sealed to the recovery key: nothing here opens it.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct BackupFile {
+    /// The whole file, ready to be written.
+    pub file: Vec<u8>,
+    /// Names what it holds.
+    pub state: String,
+    /// How many changes are not in it until every domain was unlocked once.
+    pub left_out: u32,
+}
+
+/// What a backup would bring back of one domain.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+pub struct BackupDomain {
+    /// Which domain.
+    pub domain: Domain,
+    /// How many items open.
+    pub items: u32,
+    /// How many do not: the recovery kit does not hold their keys.
+    pub unreadable: u32,
+    /// How many a newer version of ZeroPass made.
+    pub newer: u32,
+}
+
+/// What a backup holds.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct BackupContents {
+    /// The vault it is of (hexadecimal).
+    pub vault_id: String,
+    /// When it was made, by the clock of its maker (milliseconds since 1970).
+    pub created_ms: u64,
+    /// The device that made it.
+    pub device_name: String,
+    /// What it would bring back.
+    pub domains: Vec<BackupDomain>,
 }
 
 /// What an item is.
@@ -899,6 +965,113 @@ impl VaultClient {
             response::Body::RecoveryKit(kit) => Ok(kit.recovery_key.clone()),
             _ => Err(unexpected()),
         }
+    }
+
+    /// Whether the vault could be recovered. Needs no unlocked domain.
+    pub fn recovery_status(&self) -> Result<RecoveryInfo, ZpError> {
+        let vault = self.status()?;
+        let asked = request::Body::RecoveryStatus(proto::RecoveryStatus {});
+        let response::Body::RecoveryStatus(status) = self.call(asked)? else {
+            return Err(unexpected());
+        };
+        Ok(RecoveryInfo {
+            kit: status.kit.map(|kit| RecoveryKitInfo {
+                created_ms: kit.created_at_ms,
+                this_device: hex(&kit.device_id) == vault.device_id,
+                device_name: kit.device_name,
+                usable: kit.usable,
+            }),
+            earlier_kit: status.earlier_kit,
+            not_covered: status
+                .not_covered
+                .iter()
+                .filter_map(|&domain| Domain::from_proto(domain))
+                .collect(),
+            backup_state: hex(&status.backup_state),
+        })
+    }
+
+    /// Makes a backup, sealed to the recovery kit. Needs no unlocked domain:
+    /// the vault can be backed up while nobody is there.
+    pub fn make_backup(&self) -> Result<BackupFile, ZpError> {
+        let backup = fetch_backup(|body| self.call(body))?;
+        Ok(BackupFile {
+            file: backup.file,
+            state: hex(&backup.state),
+            left_out: backup.left_out,
+        })
+    }
+
+    /// Opens a backup with the recovery key and tells what it holds. Nothing
+    /// is restored; the vault here, if there is one, is not touched.
+    pub fn open_backup(
+        &self,
+        file: Vec<u8>,
+        recovery_key: String,
+    ) -> Result<BackupContents, ZpError> {
+        let recovery_key = Zeroizing::new(recovery_key);
+        send_backup(&file, |body| self.call(body))?;
+        let response::Body::BackupContents(contents) =
+            self.call(request::Body::OpenBackup(proto::OpenBackup {
+                recovery_key: recovery_key.as_str().to_owned(),
+            }))?
+        else {
+            return Err(unexpected());
+        };
+        Ok(BackupContents {
+            vault_id: hex(&contents.vault_id),
+            created_ms: contents.created_at_ms,
+            device_name: contents.device_name,
+            domains: contents
+                .domains
+                .iter()
+                .filter_map(|entry| {
+                    Some(BackupDomain {
+                        domain: Domain::from_proto(entry.domain)?,
+                        items: entry.items,
+                        unreadable: entry.unreadable,
+                        newer: entry.newer,
+                    })
+                })
+                .collect(),
+        })
+    }
+
+    /// Starts the vault anew from a backup, on a device that has none: this
+    /// device becomes a new device of the vault, the earlier ones are revoked
+    /// and the vault keys are replaced. The recovery key stays good. Unless
+    /// `without_hardware`, it fails with `HardwareUnavailable` rather than
+    /// leaving out the TOTP and passkey domains.
+    pub fn restore_backup(
+        &self,
+        file: Vec<u8>,
+        recovery_key: String,
+        new_master_password: String,
+        device_name: String,
+        without_hardware: bool,
+    ) -> Result<VaultStatus, ZpError> {
+        let restore = request::Body::RestoreBackup(proto::RestoreBackup {
+            recovery_key,
+            new_master_password,
+            device_name,
+            without_hardware,
+        });
+        send_backup(&file, |body| self.call(body))?;
+        Self::status_of(self.call(restore)?)
+    }
+
+    /// Sets a new master password with the recovery key. Nothing else changes.
+    pub fn reset_master_password(
+        &self,
+        recovery_key: String,
+        new_master_password: String,
+    ) -> Result<VaultStatus, ZpError> {
+        Self::status_of(self.call(request::Body::ResetMasterPassword(
+            proto::ResetMasterPassword {
+                recovery_key,
+                new_master_password,
+            },
+        ))?)
     }
 
     /// Changes the master password. The password domain is locked afterwards.

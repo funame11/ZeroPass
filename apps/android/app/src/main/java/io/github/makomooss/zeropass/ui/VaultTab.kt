@@ -53,6 +53,10 @@ private fun ItemList(model: VaultModel) {
     val state = model.state
     Column(Modifier.fillMaxSize()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            state.recovery?.let { recoveryAdvice(it.info, it.backup) }?.let { advice ->
+                Text(advice, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                TextButton(onClick = { model.select(Tab.SETTINGS) }, modifier = Modifier.testTag("recovery-settings")) { Text("Open the settings") }
+            }
             PlainField(state.query, model::search, "Search", "search")
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = { model.newDraft(ItemKind.LOGIN) }, modifier = Modifier.testTag("add-login")) { Text("Add a login") }
