@@ -14,6 +14,7 @@
 
 mod agent;
 mod back;
+mod backup;
 mod bridge;
 mod broker;
 mod convert;

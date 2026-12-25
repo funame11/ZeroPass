@@ -18,6 +18,7 @@
 //! This crate is part of the offline dependency set (ADR-0004): it must never
 //! gain a networking dependency.
 
+pub mod backup;
 mod error;
 pub mod import;
 mod keyagent;

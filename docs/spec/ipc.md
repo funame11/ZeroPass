@@ -1,7 +1,7 @@
 # ZeroPass ローカル IPC 仕様（ipc.md）
 
-- 版: 1.2（2026-12-24、レビュー。1.0 は 2026-12-11、P8-01 で実装と突き合わせて確定した。以後の変更は版を上げ、末尾の改訂履歴に記録する）
-- 関連: [ADR-0004](../adr/0004-process-architecture.md)、[ADR-0007](../adr/0007-domain-processes-and-key-agent.md)、[ADR-0012](../adr/0012-android-vault-process.md)、[ADR-0014](../adr/0014-agent-requests-in-the-vault.md)、[脅威モデル](../threat-model.md) §4（境界 B1・B4・B7）、§6
+- 版: 1.3（2026-12-26、ADR-0017。1.0 は 2026-12-11、P8-01 で実装と突き合わせて確定した。以後の変更は版を上げ、末尾の改訂履歴に記録する）
+- 関連: [ADR-0004](../adr/0004-process-architecture.md)、[ADR-0007](../adr/0007-domain-processes-and-key-agent.md)、[ADR-0012](../adr/0012-android-vault-process.md)、[ADR-0014](../adr/0014-agent-requests-in-the-vault.md)、[ADR-0017](../adr/0017-recovery-with-paper-and-backup-files.md)、[脅威モデル](../threat-model.md) §4（境界 B1・B4・B7）、§6
 - 実装: `crates/zp-ipc`、`bins/zp-vaultd`、`bins/zp-keyagent`、Android の金庫プロセス（§14、`crates/zp-ffi`）、Agent Broker の要求（§15、`bins/zp-broker`）
 
 金庫デーモン `zp-vaultd`（第 1 層）と、同じ端末で動くクライアント（`zp-cli`、デスクトップ UI、`zp-nmh`、`zp-broker`、`zp-syncd`）のあいだの通信を定める。金庫鍵と金庫ファイルを扱うのは vaultd だけで、クライアントはこの IPC を通じて操作を頼む。
@@ -119,7 +119,7 @@ Protocol Buffers で定義する。定義の正本は `crates/zp-ipc/src/proto.r
 |---|---|---|
 | `Status` | `StatusReply` | 金庫の有無、金庫 ID、端末 ID、ドメインごとの状態（あるか、解錠中か、この端末にないドメインならほかの端末にある兆し `elsewhere`。ADR-0011）、復旧キットの有無、AI エージェントの要求に答える UI がいるか（`agent_approver`。`broker.md` §6.2） |
 | `CreateVault` | `StatusReply` | マスターパスワードと、あれば端末名（`device_name`。空ならデーモンの既定のコンピューター名）を受け取り、金庫ファイルを作る。プラットフォームの鍵ストアを使う設定で、鍵ストアが使えなければ `HARDWARE_UNAVAILABLE` で断る。`without_hardware` があれば、TOTP・パスキーのドメインなしで作る（ADR-0011） |
-| `RecoverVault` | `StatusReply` | 復旧鍵と新しいマスターパスワードで、金庫へのアクセスを取り戻す |
+| `RecoverVault` | `StatusReply` | 写してきた金庫ファイルを、復旧鍵と新しいマスターパスワードで、この端末のものにする（端末の ID も新しくする）。バックアップからの復元と、マスターパスワードだけを忘れたときは §16 |
 | `Unlock` | `Done` | ドメインを解錠する。パスワードのドメインはマスターパスワードを添える。TOTP・パスキーのドメインは、デーモンが鍵エージェント（§13）を通じて生体認証を求める |
 | `Lock` | `Done` | 1 つのドメイン、またはすべてを施錠する |
 | `ListItems` | `Items` | ドメイン内のアイテムの概要（ID、種類、題名、利用者名、URL）。`query` があれば絞り込む。**秘密を含まない**。この端末の鍵で開けないアイテムは除き、その件数を `unreadable` で返す（ADR-0011）。新しい版の ZeroPass が作った、この版の知らない種類のアイテムも除き、その件数を `newer` で返す |
@@ -135,6 +135,7 @@ Protocol Buffers で定義する。定義の正本は `crates/zp-ipc/src/proto.r
 | `Shutdown` | `Done` | すべて施錠し、デーモンを終了する |
 | `ExportVault` | `Exported` | 暗号化エクスポートを作る（`export.md`。要求 18・応答 27） |
 | `ImportExport` | `ImportedItems` | 暗号化エクスポートを取り込む（`export.md`。要求 19・応答 28） |
+| `RecoveryStatus`、`MakeBackup`、`ReadBackup`、`PutBackup`、`OpenBackup`、`RestoreBackup`、`ResetMasterPassword` | | 復旧とバックアップ（§16。要求 20〜26・応答 37〜40） |
 | `PasskeyCreate` | `PasskeyCreated` | ページのためにパスキーを作り、金庫に保存する（`passkey.md` §5・§9。要求 64・応答 29）。毎回 Windows Hello |
 | `SetUpDomain` | `StatusReply` | どの端末も持たない TOTP・パスキーのドメインを、この端末で作る（ADR-0011 §2。要求 66）。パスワードのドメインの解錠が要る（デバイス署名鍵）。Windows Hello が尋ねる。この端末が持っていれば `INVALID_INPUT`、ほかの端末にある兆しがあれば `DOMAIN_ELSEWHERE`、鍵ストアが使えなければ `HARDWARE_UNAVAILABLE` |
 | `PasskeyGet` | `PasskeyAssertion` または `PasskeyChoices` | ページのパスキーで署名する。候補が複数なら一覧を返す（`passkey.md` §6・§9。要求 65・応答 30・31）。毎回 Windows Hello（選んだ候補の送り直しを除く）。`list_only` なら署名せず一覧だけ、`client_data_hash` があればブラウザが作ったクライアントデータのハッシュに署名する（`passkey.md` §11。`PasskeyCreate` も同じ） |
@@ -146,6 +147,7 @@ Protocol Buffers で定義する。定義の正本は `crates/zp-ipc/src/proto.r
 - パスキーの要求に固有のコード: `CREDENTIAL_EXCLUDED`（20。RP が除外したクレデンシャルが金庫にある）、`UNSUPPORTED_ALGORITHM`（21。RP のアルゴリズムに対応するものがない）。ほかのコードとの対応は `passkey.md` §9.3。
 - `DOMAIN_ELSEWHERE`（23）: ほかの端末にあるドメインは、作らずに受け取る。`KEYS_MISSING`（24）: この端末に届いていない鍵で書かれたものを開こうとした（暗号化エクスポートも、開けないアイテムがあれば作らない）。
 - `KEYS_AT_RISK`（22）: この端末から失効させると、ほかの端末が持つ TOTP・パスキーの鍵を入れ替えられず、失効させる端末が最後の持ち主なら失われる（ADR-0011）。
+- 復旧とバックアップのコード（28〜31）は §16.4。
 
 ### 4.3 予約
 
@@ -157,7 +159,7 @@ Protocol Buffers で定義する。定義の正本は `crates/zp-ipc/src/proto.r
 | 67〜79 | パスキーと鍵の今後の要求 | — |
 | 111 | 拡張ブリッジの今後の要求 | — |
 
-使用中の番号: 要求 1〜19（§4.2）、32〜39（§10）、40〜46（§11）、48〜55（§15）、64〜65（`passkey.md` §9）、66（§4.2）、80〜83（§12）、96〜97（§13）、100〜110（`extension.md` §4・§12、`broker.md` §9）、112〜114（§14）。応答 1〜18、19〜22（§12）、23（§13）、24〜26（`extension.md` §4）、27〜28（`export.md`）、29〜31（`passkey.md` §9）、32（§14）、33〜35（§15）、36（`broker.md` §9）。エラーコードの 25（`NOT_READY`）は §14、26（`BUSY`）・27（`RATE_LIMITED`）は §15。
+使用中の番号: 要求 1〜19（§4.2）、20〜26（§16）、32〜39（§10）、40〜46（§11）、48〜55（§15）、64〜65（`passkey.md` §9）、66（§4.2）、80〜83（§12）、96〜97（§13）、100〜110（`extension.md` §4・§12、`broker.md` §9）、112〜114（§14）。応答 1〜18、19〜22（§12）、23（§13）、24〜26（`extension.md` §4）、27〜28（`export.md`）、29〜31（`passkey.md` §9）、32（§14）、33〜35（§15）、36（`broker.md` §9）、37〜40（§16）。エラーコードの 25（`NOT_READY`）は §14、26（`BUSY`）・27（`RATE_LIMITED`）は §15、28〜31 は §16.4。
 
 ## 5. 役割
 
@@ -379,7 +381,8 @@ Linux には、親が子を入れて起動できるコンテナがないので�
 - フロント以外は、フロントが同じ実行ファイルを `--worker <totp|passkey|whole>` で起動した子プロセスである。サンドボックスはフロントから引き継ぐ。フロントとは標準入出力（無名パイプ）でつながり、その上のメッセージ（`bins/zp-vaultd/src/wire.rs`）はデーモンの内部のもので、版の互換を約束しない。
 - 子プロセスは、標準入力が閉じたら（フロントが手放したか、終了したら）、すべてを施錠して終了する。フロントは終了の前に子プロセスを終わらせる。
 - 全体プロセスを使う要求: `CreateVault`、`RecoverVault`、`SetUpDomain`（パスワードのドメインだけを渡し、作ったドメインはワーカーに渡す）、`PairJoin`、`PairOffer`・`PairAdmit`、`CreateRecoveryKit`、`RevokeDevice`、`ExportVault`、`ImportExport`。`PairOffer` の全体プロセスは、オファーが使われるか、期限が切れるか、どれかのドメインが施錠されるか、新しいオファーが出るまで残る。
-- 金庫を作った・復旧した・参加したあと、全体プロセスは TOTP・パスキーの鍵を各ワーカーへ渡してから終わる（利用者に確認を 2 度求めないため）。応答の `StatusReply` は、そのときの各プロセスの状態を合わせたものである。
+- 復旧の要求では、`PutBackup`・`OpenBackup`・`RestoreBackup` と `ResetMasterPassword` を全体プロセスで処理する（§16）。
+- 金庫を作った・復旧した・復元した・参加したあと、全体プロセスは TOTP・パスキーの鍵を各ワーカーへ渡してから終わる（利用者に確認を 2 度求めないため）。応答の `StatusReply` は、そのときの各プロセスの状態を合わせたものである。
 
 ### 13.2 鍵エージェント
 
@@ -471,7 +474,51 @@ AI エージェントのログイン要求（`broker.md`）。番号 48〜55 を
 - Agent Broker の役割の要求と、拡張ブリッジの `BridgeAgent*` は、鍵を使っても自動施錠の時計を進めない（§7、`broker.md` §5.4）。
 - Agent Broker の役割が受け取りうる応答（`HelloReply`・`StatusReply`・`AgentLoginList`・`AgentRequestState`・`Error`）には、秘密を入れる欄がない。
 
-## 16. 改訂履歴
+## 16. 復旧とバックアップの要求
+
+[backup.md](backup.md) の復旧キットとバックアップファイルを扱う。呼べるのは UI だけである。デーモンはサンドボックスの中にあり、バックアップの置き場所（利用者が選んだフォルダ、USB メモリ）には届かない。封をしたファイルの中身だけをやり取りし、読み書きはクライアントが行う。
+
+### 16.1 要求
+
+| 要求 | 番号 | 応答 | 内容 |
+|---|---|---|---|
+| `RecoveryStatus` | 20 | `RecoveryStatusReply`（37） | 復旧キット（ID、作った日時、作った端末、使えるか）、以前の形のキットがあるか（`earlier_kit`）、キットが覆わないドメイン（`not_covered`）、いまバックアップを作れば入る内容の名前（`backup_state`。作れなければ空）。**解錠は要らない** |
+| `MakeBackup` | 21 | `BackupMade`（38） | バックアップを作り、ID・長さ・`state`・入らなかった版の数（`left_out`）を返す。**解錠は要らない** |
+| `ReadBackup` | 22 | `BackupData`（39） | 作ったバックアップの、`offset` からの部分 |
+| `PutBackup` | 23 | `Done` | バックアップファイルの一部を渡す。`offset` 0 で始めからになる |
+| `OpenBackup` | 24 | `BackupContents`（40） | 渡したファイルを復旧鍵で開き、金庫 ID、作った日時と端末、ドメインごとに戻るアイテムの数を返す。すべてのアイテムを開いて数え、結果は残さない |
+| `RestoreBackup` | 25 | `StatusReply` | 渡したファイルから金庫を作る（`backup.md` §5）。金庫があれば `VAULT_EXISTS` で断る。鍵ストアが使えなければ、`CreateVault` と同じく `without_hardware` がない限り `HARDWARE_UNAVAILABLE` で断る |
+| `ResetMasterPassword` | 26 | `StatusReply` | 復旧鍵で新しいマスターパスワードを決める（`backup.md` §6）。端末・鍵・ほかのドメインは変わらない |
+
+- `backup_state` が前回の `BackupMade.state` と同じなら、前回から何も変わっていない。クライアントは作り直さなくてよい。
+- 解錠なしでバックアップを作れるのは、ファイルが復旧鍵にしか開けず、金庫ファイルそのものより多くを明かさないからである（`backup.md` §8）。
+
+### 16.2 受け渡し
+
+バックアップは 1 フレームの上限（§2.3）を超えうるので、1 MiB までの部分に分ける。
+
+- 作ったバックアップは 1 つだけ保持する。`ReadBackup` で終わりまで渡したとき、新しいものを作ったとき、最後の要求から 10 分たったときに捨てる。
+- 渡されるファイルも 1 つだけで、部分は順に届かなければならない（`offset` は、それまでに渡した長さに等しいこと）。復元したとき、始めからになったとき、最後の要求から 10 分たったときに捨てる。開けなかったときは残し、復旧鍵を打ち直せるようにする。
+- どちらも 512 MiB まで。超えるバックアップは作らない（作れても戻せないため）。
+
+### 16.3 プロセス
+
+- 外から来たファイルを開き、復旧鍵を扱うのは、全体プロセス（§13.1）だけである。`PutBackup` の最初の部分で全体プロセスを起動し、ファイルはその中にだけ置く。
+- 復元できたら、`CreateVault` と同じように、鍵を各プロセスに渡してから終わる。
+- `ResetMasterPassword` のあとは、パスワードのドメインだけが新しいマスターパスワードで解錠されている。復旧鍵はすべてのドメインを開けるが、ほかのドメインの状態は変えない。
+
+### 16.4 エラーコード
+
+| コード | 番号 | 意味 |
+|---|---|---|
+| `RECOVERY_KIT_REVOKED` | 28 | 復旧キットを作った端末が失効している。新しいキットを作るまでバックアップを作れない |
+| `NOT_A_BACKUP` | 29 | バックアップファイルではない |
+| `UNSUPPORTED_BACKUP` | 30 | 新しい版の ZeroPass が作ったバックアップである |
+| `BACKUP_NOT_OPENED` | 31 | 復旧鍵が違うか、ファイルが壊れている（どちらかは区別できない） |
+
+キットがなければ `NO_RECOVERY_KIT`、復旧鍵の形が正しくなければ `INVALID_INPUT`、`ResetMasterPassword` で復旧鍵が違えば `WRONG_RECOVERY_KEY` を返す。
+
+## 17. 改訂履歴
 
 | 版 | 日付 | タスク | 内容 |
 |---|---|---|---|
@@ -479,3 +526,4 @@ AI エージェントのログイン要求（`broker.md`）。番号 48〜55 を
 | 1.0 | 2026-12-11 | P8-01 | 実装と突き合わせて確定。§4.3: 番号を実装に合わせた（要求 107〜110、応答 36）。§7: 自動施錠の時間。§3.3: 脅威モデルの参照先 |
 | 1.1 | 2026-12-11 | P8-03 | §3.1・§3.3: 実行ファイルの署名による確認は加えないこと（ADR-0015 の 7） |
 | 1.2 | 2026-12-24 | レビュー | §4.2: `ListItems` の応答の `newer`。§11.2: 中継の上りは、始めたプロセスだけが開ける |
+| 1.3 | 2026-12-26 | ADR-0017 | §16: 復旧とバックアップの要求（20〜26）、応答（37〜40）、エラーコード（28〜31）。§4.2・§13.1 に参照を加えた |

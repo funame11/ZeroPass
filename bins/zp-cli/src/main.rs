@@ -76,6 +76,24 @@ enum TopCommand {
     /// Restore access to a vault file with its recovery key: sets a new master
     /// password and re-binds the TOTP and passkey domains to this device.
     Recover,
+    /// Start the vault anew from a backup file and its recovery key, where
+    /// there is no vault yet. Every earlier device of the vault is revoked.
+    Restore {
+        /// The backup file, as `backup` writes it.
+        file: PathBuf,
+        /// The name of this device in the vault.
+        #[arg(long)]
+        name: Option<String>,
+    },
+    /// Tell what a backup file holds, without restoring anything. Shows
+    /// whether the recovery key on paper opens it.
+    CheckBackup {
+        /// The backup file, as `backup` writes it.
+        file: PathBuf,
+    },
+    /// Set a new master password with the recovery key, if the master password
+    /// is forgotten. Nothing else changes.
+    ResetPassword,
     /// Join an existing vault from this device: enter the pairing code that
     /// `pair` shows on a device which already has the vault.
     Join {
@@ -197,6 +215,16 @@ enum Command {
         #[arg(long)]
         replace: bool,
     },
+    /// Write a backup of the whole vault to FILE. Only the recovery key opens
+    /// it, so it may be kept anywhere. Needs a recovery kit, but no password.
+    Backup {
+        file: PathBuf,
+        /// Replace FILE if it exists.
+        #[arg(long)]
+        force: bool,
+    },
+    /// Show whether the vault could be recovered.
+    RecoveryStatus,
     /// Show a pairing code and admit the device that enters it, or hand the
     /// TOTP and passkey keys to a device of this vault that asks for them.
     Pair,
@@ -518,6 +546,29 @@ fn recover(choice: KeyStoreChoice, vault_path: &Path, out: &mut impl Write) -> C
     Remote::open(vault_path, choice)?.recover(&code, &password, out)
 }
 
+fn restore(
+    choice: KeyStoreChoice,
+    vault_path: &Path,
+    file: &Path,
+    name: Option<String>,
+    out: &mut impl Write,
+) -> CliResult<()> {
+    if vault_path.exists() {
+        return Err(VaultError::AlreadyExists.into());
+    }
+    let mut remote = Remote::open_with(vault_path, choice, Start::Always)?;
+    let code = remote.inspect(file, out)?;
+    let password = Input::new().new_master_password()?;
+    warn_about_software_key_store(choice, vault_path)?;
+    remote.restore(
+        &code,
+        &password,
+        name.unwrap_or_default(),
+        choice == KeyStoreChoice::None,
+        out,
+    )
+}
+
 fn daemon(
     choice: KeyStoreChoice,
     vault_path: &Path,
@@ -601,6 +652,12 @@ fn run(cli: Cli) -> CliResult<()> {
     match cli.command {
         TopCommand::Init => init(choice, &vault_path, &mut out),
         TopCommand::Recover => recover(choice, &vault_path, &mut out),
+        TopCommand::Restore { file, name } => restore(choice, &vault_path, &file, name, &mut out),
+        TopCommand::CheckBackup { file } => {
+            Remote::open_with(&vault_path, choice, Start::Always)?.inspect(&file, &mut out)?;
+            Ok(())
+        }
+        TopCommand::ResetPassword => Remote::open(&vault_path, choice)?.reset_password(&mut out),
         TopCommand::Join { name } => nearby::join(choice, &vault_path, name, &mut out),
         TopCommand::Shell => shell(choice, &vault_path, &mut out),
         TopCommand::Daemon { action } => daemon(choice, &vault_path, &action, &mut out),

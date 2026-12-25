@@ -17,6 +17,7 @@ use zp_ipc::{Handler, Peer, PeerProcess, RelayEnd};
 
 use crate::agent::AgentLink;
 use crate::back::{Back, ProcessSpawner, Spawner};
+use crate::backup::KEEP_BACKUP;
 use crate::convert::{self, bad_request, vault_error};
 use crate::port::KeyAgentPort;
 use crate::service::{KeyStoreChoice, Reply, Scope, Service, Storage, log};
@@ -65,6 +66,9 @@ struct Backs {
     offer: Option<(Box<dyn Back>, Instant)>,
     /// Passkeys the user is picking from, if any.
     choice: Option<PendingChoice>,
+    /// The process that holds a backup file a client handed in, and when a
+    /// client last had to do with it. The file is only opened in there.
+    restore: Option<(Box<dyn Back>, Instant)>,
 }
 
 impl Backs {
@@ -121,6 +125,7 @@ impl Front {
                 passkey: spawner.back(Scope::Domain(DomainId::Passkey)),
                 offer: None,
                 choice: None,
+                restore: None,
             }),
             agent,
             spawner,
@@ -201,6 +206,13 @@ impl Front {
             {
                 backs.choice = None;
             }
+            if backs
+                .restore
+                .as_ref()
+                .is_some_and(|(_, used)| now.duration_since(*used) >= KEEP_BACKUP)
+            {
+                backs.restore = None;
+            }
         }
     }
 
@@ -216,6 +228,7 @@ impl Front {
     pub(crate) fn stop(&self) {
         let mut backs = self.backs();
         self.lock(&mut backs, None);
+        backs.restore = None;
         backs.totp.stop();
         backs.passkey.stop();
     }
@@ -411,6 +424,57 @@ impl Front {
         let password = Zeroizing::new(request.new_master_password.clone());
         as_result(whole.call(request::Body::RecoverVault(request)))?;
         self.adopt(backs, whole.as_mut(), &password)?;
+        self.status(backs)
+    }
+
+    /// Passes what concerns a backup file from outside to the process that
+    /// holds it, which the first part starts.
+    fn with_backup(&self, backs: &mut Backs, request: request::Body) -> Reply {
+        if matches!(&request, request::Body::PutBackup(put) if put.offset == 0) {
+            backs.restore = None;
+            backs.restore = Some((self.spawner.back(Scope::Whole), Instant::now()));
+        }
+        let Some((whole, used)) = backs.restore.as_mut() else {
+            return Err(crate::backup::nothing_handed_in());
+        };
+        let reply = as_result(whole.call(request));
+        *used = Instant::now();
+        reply
+    }
+
+    fn restore_backup(&self, backs: &mut Backs, request: proto::RestoreBackup) -> Reply {
+        if self.engine.exists() {
+            return Err(vault_error(zp_vault::VaultError::AlreadyExists));
+        }
+        let password = Zeroizing::new(request.new_master_password.clone());
+        self.with_backup(backs, request::Body::RestoreBackup(request))?;
+        // The process is done with: it holds every key of the new vault.
+        if let Some((mut whole, _)) = backs.restore.take() {
+            self.adopt(backs, whole.as_mut(), &password)?;
+        }
+        self.status(backs)
+    }
+
+    /// Sets a new master password with the recovery key, which opens every
+    /// domain: in a process of its own. The password domain is then unlocked
+    /// here with the new password; the other domains stay as they are.
+    fn reset_master_password(
+        &self,
+        backs: &mut Backs,
+        request: proto::ResetMasterPassword,
+    ) -> Reply {
+        if !self.engine.exists() {
+            return Err(vault_error(zp_vault::VaultError::NotFound));
+        }
+        let unlock = request::Body::Unlock(proto::Unlock {
+            domain: proto::Domain::Password as i32,
+            master_password: request.new_master_password.clone(),
+        });
+        let mut whole = self.spawner.back(Scope::Whole);
+        as_result(whole.call(request::Body::ResetMasterPassword(request)))?;
+        drop(whole);
+        self.lock(backs, Some(DomainId::Password));
+        as_result(self.engine.serve(unlock))?;
         self.status(backs)
     }
 
@@ -646,6 +710,9 @@ impl Front {
                 let mut whole = self.whole_with_keys(backs)?;
                 as_result(whole.call(Body::CreateRecoveryKit(kit)))
             }
+            body @ (Body::PutBackup(_) | Body::OpenBackup(_)) => self.with_backup(backs, body),
+            Body::RestoreBackup(restore) => self.restore_backup(backs, restore),
+            Body::ResetMasterPassword(reset) => self.reset_master_password(backs, reset),
             // Every vault key at once: in the process for the whole vault.
             body @ (Body::ExportVault(_) | Body::ImportExport(_)) => {
                 let mut whole = self.whole_with_keys(backs)?;

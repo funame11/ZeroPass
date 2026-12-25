@@ -1,6 +1,8 @@
 //! What the daemon does for its clients, with every part in this process.
 
 use super::*;
+use zp_ipc::IpcError;
+use zp_ipc::backup::{fetch_backup, send_backup};
 use zp_ipc::proto::{Domain as D, new_item};
 
 const PASSWORD: &str = "correct horse battery staple";
@@ -317,6 +319,231 @@ fn the_recovery_kit_needs_every_domain_and_restores_access() {
         .unlock(D::Password, "an entirely different passphrase")
         .unwrap();
     fixture.call(get(&id)).unwrap();
+}
+
+fn make_kit(fixture: &Fixture) -> String {
+    let kit = request::Body::CreateRecoveryKit(proto::CreateRecoveryKit { replace: true });
+    match fixture.call(kit).unwrap() {
+        response::Body::RecoveryKit(kit) => kit.recovery_key.clone(),
+        _ => panic!("not a kit"),
+    }
+}
+
+fn recovery_status(fixture: &Fixture) -> proto::RecoveryStatusReply {
+    let request = request::Body::RecoveryStatus(proto::RecoveryStatus {});
+    match fixture.call(request).unwrap() {
+        response::Body::RecoveryStatus(status) => status,
+        _ => panic!("not a recovery status"),
+    }
+}
+
+fn fetch(fixture: &Fixture) -> zp_ipc::backup::FetchedBackup {
+    fetch_backup(|body| fixture.call(body).map_err(IpcError::Remote)).unwrap()
+}
+
+fn send(fixture: &Fixture, file: &[u8]) {
+    send_backup(file, |body| fixture.call(body).map_err(IpcError::Remote)).unwrap();
+}
+
+fn open_backup(key: &str) -> request::Body {
+    request::Body::OpenBackup(proto::OpenBackup {
+        recovery_key: key.into(),
+    })
+}
+
+fn restore_backup(key: &str) -> request::Body {
+    request::Body::RestoreBackup(proto::RestoreBackup {
+        recovery_key: key.into(),
+        new_master_password: "an entirely different passphrase".into(),
+        device_name: "The new computer".into(),
+        without_hardware: false,
+    })
+}
+
+#[test]
+fn a_backup_restores_the_vault_on_another_device() {
+    let old = fixture(KeyStoreChoice::InsecureSoftware);
+    assert_eq!(
+        old.code(request::Body::RecoveryStatus(proto::RecoveryStatus {})),
+        ErrorCode::NoVault
+    );
+    old.create();
+    let id = old.add(login("Bank", "hunter2-hunter2"));
+    old.add(new_item::Content::Totp(proto::NewTotp {
+        otpauth_uri: TOTP_URI.into(),
+        login_id: None,
+    }));
+    // More than one part, so that the parts are put together in order.
+    for index in 0..20 {
+        old.add(new_item::Content::Note(proto::Note {
+            title: format!("Note {index}"),
+            body: "long ".repeat(12_000),
+        }));
+    }
+
+    // Without a kit there is nothing to seal a backup to.
+    let none = recovery_status(&old);
+    assert_eq!((none.kit, none.backup_state.len()), (None, 0));
+    assert_eq!(
+        old.code(request::Body::MakeBackup(proto::MakeBackup {})),
+        ErrorCode::NoRecoveryKit
+    );
+    let key = make_kit(&old);
+    // Making a backup needs no unlocked domain.
+    old.lock();
+    let status = recovery_status(&old);
+    assert!(status.kit.unwrap().usable);
+    assert!(status.not_covered.is_empty());
+    let backup = fetch(&old);
+    assert_eq!(backup.state, status.backup_state);
+    assert_eq!(backup.left_out, 0);
+    assert!(backup.file.len() > proto::BACKUP_CHUNK);
+
+    let new = fixture(KeyStoreChoice::InsecureSoftware);
+    assert_eq!(new.code(open_backup(&key)), ErrorCode::BadRequest);
+    send(&new, &backup.file);
+    let other = fixture(KeyStoreChoice::None);
+    other.create();
+    let other_key = make_kit(&other);
+    assert_eq!(
+        new.code(open_backup(&other_key)),
+        ErrorCode::BackupNotOpened
+    );
+    assert_eq!(new.code(open_backup("garbage")), ErrorCode::InvalidInput);
+    // The file is still there for the right key.
+    let contents = match new.call(open_backup(&key)).unwrap() {
+        response::Body::BackupContents(contents) => contents,
+        _ => panic!("not the contents"),
+    };
+    assert_eq!(contents.vault_id, old.status().vault_id);
+    assert_eq!(contents.device_id, old.status().device_id);
+    let items = |domain: D| {
+        contents
+            .domains
+            .iter()
+            .find(|entry| entry.domain == domain as i32)
+            .map_or(0, |entry| entry.items)
+    };
+    assert_eq!((items(D::Password), items(D::Totp)), (21, 1));
+    assert!(!new.status().vault_exists, "looking restores nothing");
+
+    new.call(restore_backup(&key)).unwrap();
+    // Nobody is asked again right after, and the file is gone.
+    assert!(new.unlocked(D::Password) && new.unlocked(D::Totp));
+    assert_eq!(new.code(open_backup(&key)), ErrorCode::BadRequest);
+    assert_eq!(new.list(D::Password, "").len(), 21);
+    new.call(get(&id)).unwrap();
+    // The paper stays good for the backups of this device.
+    assert!(recovery_status(&new).kit.unwrap().usable);
+    let again = fetch(&new);
+    send(&other, &again.file);
+    other.call(open_backup(&key)).unwrap();
+    // Never over a vault.
+    assert_eq!(other.code(restore_backup(&key)), ErrorCode::VaultExists);
+}
+
+#[test]
+fn parts_of_a_backup_come_in_order() {
+    let fixture = fixture(KeyStoreChoice::None);
+    let put = |offset: u64, data: &[u8]| {
+        request::Body::PutBackup(proto::PutBackup {
+            offset,
+            data: data.to_vec(),
+        })
+    };
+    assert_eq!(fixture.code(put(4, b"late")), ErrorCode::BadRequest);
+    fixture.call(put(0, b"ZPBA")).unwrap();
+    assert_eq!(fixture.code(put(5, b"gap")), ErrorCode::BadRequest);
+    fixture.call(put(4, b"CKUP")).unwrap();
+    // A new start drops what was there.
+    fixture.call(put(0, b"something else")).unwrap();
+    let key = zp_crypto::RecoveryKey::generate().unwrap().to_code();
+    assert_eq!(fixture.code(open_backup(&key)), ErrorCode::NotABackup);
+    assert_eq!(
+        fixture.code(put(0, &vec![0; proto::BACKUP_CHUNK + 1])),
+        ErrorCode::BadRequest
+    );
+
+    fixture.create();
+    make_kit(&fixture);
+    let read = |backup_id: Vec<u8>, offset: u64| {
+        request::Body::ReadBackup(proto::ReadBackup { backup_id, offset })
+    };
+    assert_eq!(fixture.code(read(vec![1; 16], 0)), ErrorCode::BadRequest);
+    let made = match fixture
+        .call(request::Body::MakeBackup(proto::MakeBackup {}))
+        .unwrap()
+    {
+        response::Body::BackupMade(made) => made,
+        _ => panic!("no backup"),
+    };
+    assert_eq!(fixture.code(read(vec![1; 16], 0)), ErrorCode::BadRequest);
+    assert_eq!(
+        fixture.code(read(made.backup_id.clone(), made.length + 1)),
+        ErrorCode::BadRequest
+    );
+    fixture.call(read(made.backup_id.clone(), 0)).unwrap();
+    // Fetched once.
+    assert_eq!(fixture.code(read(made.backup_id, 0)), ErrorCode::BadRequest);
+}
+
+#[test]
+fn only_the_user_interface_handles_backups() {
+    let fixture = fixture(KeyStoreChoice::None);
+    fixture.create();
+    for role in [Role::Bridge, Role::Broker, Role::Sync, Role::KeyAgent] {
+        for request in [
+            request::Body::RecoveryStatus(proto::RecoveryStatus {}),
+            request::Body::MakeBackup(proto::MakeBackup {}),
+            request::Body::ReadBackup(proto::ReadBackup::default()),
+            request::Body::PutBackup(proto::PutBackup::default()),
+            open_backup(""),
+            restore_backup(""),
+            request::Body::ResetMasterPassword(proto::ResetMasterPassword::default()),
+        ] {
+            let error = fixture.call_as(role, request).err().unwrap();
+            assert_eq!(error.code, ErrorCode::Denied as i32, "{role:?}");
+        }
+    }
+}
+
+#[test]
+fn a_forgotten_master_password_is_set_anew() {
+    let fixture = fixture(KeyStoreChoice::InsecureSoftware);
+    fixture.create();
+    let id = fixture.add(login("Bank", "hunter2-hunter2"));
+    let key = make_kit(&fixture);
+    let before = fixture.status();
+    fixture.lock();
+    let reset = |key: &str, password: &str| {
+        request::Body::ResetMasterPassword(proto::ResetMasterPassword {
+            recovery_key: key.into(),
+            new_master_password: password.into(),
+        })
+    };
+    let other = zp_crypto::RecoveryKey::generate().unwrap().to_code();
+    let new = "an entirely different passphrase";
+    assert_eq!(fixture.code(reset("garbage", new)), ErrorCode::InvalidInput);
+    assert_eq!(
+        fixture.code(reset(&other, new)),
+        ErrorCode::WrongRecoveryKey
+    );
+    assert_eq!(fixture.code(reset(&key, "short")), ErrorCode::WeakPassword);
+    assert!(!fixture.unlocked(D::Password));
+
+    fixture.call(reset(&key, new)).unwrap();
+    assert!(fixture.unlocked(D::Password));
+    // The recovery key opens every domain, but only this one was asked for.
+    assert!(!fixture.unlocked(D::Totp));
+    fixture.call(get(&id)).unwrap();
+    // The same device, with its other domains.
+    assert_eq!(fixture.status().device_id, before.device_id);
+    fixture.unlock(D::Totp, "").unwrap();
+    fixture.lock();
+    assert!(fixture.unlock(D::Password, PASSWORD).is_err());
+    fixture.unlock(D::Password, new).unwrap();
+    // The kit is still the one on paper.
+    fixture.call(reset(&key, PASSWORD)).unwrap();
 }
 
 #[test]

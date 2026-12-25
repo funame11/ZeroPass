@@ -34,7 +34,7 @@ ZeroPass の設計・仕様・判断の記録。実装はこれらに従い、�
 | [pairing.md](spec/pairing.md) | 1.2 | 端末の鍵、Noise（XXpsk3・IK）、QR コード、参加、鍵の受け渡し | `crates/zp-pairing`、`crates/zp-drive` |
 | [lan.md](spec/lan.md) | 1.0 | mDNS、匿名タグ、ローカルリンクへの限定 | `crates/zp-transport` |
 | [ble.md](spec/ble.md) | 1.1 | GATT、リンク、回転するタグ | `crates/zp-transport`、`apps/android` |
-| [ipc.md](spec/ipc.md) | 1.2 | ローカル IPC、接続元の検査、役割、サンドボックス、デーモンのプロセス、鍵エージェント | `crates/zp-ipc`、`crates/zp-sandbox`、`bins/zp-vaultd`、`bins/zp-keyagent` |
+| [ipc.md](spec/ipc.md) | 1.3 | ローカル IPC、接続元の検査、役割、サンドボックス、デーモンのプロセス、鍵エージェント | `crates/zp-ipc`、`crates/zp-sandbox`、`bins/zp-vaultd`、`bins/zp-keyagent` |
 | [hardening.md](spec/hardening.md) | 1.1 | プロセスの硬化、クリップボード | `crates/zp-sandbox`、`crates/zp-clipboard` |
 | [extension.md](spec/extension.md) | 1.3 | ブラウザ拡張と拡張ブリッジ、オリジンの照合、保存の提案、TOTP、パスキー、AI のためのログイン | `apps/extension`、`bins/zp-nmh`、`crates/zp-origin` |
 | [passkey.md](spec/passkey.md) | 1.0 | パスキーの作成と署名、RP ID、Android | `crates/zp-passkey` |

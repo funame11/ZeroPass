@@ -4,9 +4,11 @@
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
+use zeroize::Zeroizing;
 use zp_client::vaultd::{self, Start};
 use zp_client::{KeyAgent, KeyStoreChoice};
 use zp_crypto::DomainId;
+use zp_ipc::backup::{fetch_backup, send_backup};
 use zp_ipc::proto::{self, ErrorCode, item, new_item, request, response};
 use zp_ipc::{Client, IpcError};
 use zp_vault::VaultError;
@@ -272,6 +274,164 @@ impl Remote {
         Ok(())
     }
 
+    /// Sends the backup `file`, asks for its recovery key and tells what it
+    /// holds. Gives the recovery key.
+    pub(crate) fn inspect(
+        &mut self,
+        file: &Path,
+        out: &mut impl Write,
+    ) -> CliResult<Zeroizing<String>> {
+        let data = std::fs::read(file)
+            .map_err(|error| format!("cannot read {}: {error}", file.display()))?;
+        send_backup(&data, |body| self.call(body))?;
+        drop(data);
+        let code = self.input.secret("Recovery key: ")?;
+        let request = request::Body::OpenBackup(proto::OpenBackup {
+            recovery_key: code.as_str().to_owned(),
+        });
+        let response::Body::BackupContents(contents) = self.call(request)? else {
+            return Err(unexpected());
+        };
+        writeln!(
+            out,
+            "backup of vault {}, made {} on {}",
+            hex(&contents.vault_id),
+            utc(contents.created_at_ms),
+            contents.device_name
+        )?;
+        for entry in &contents.domains {
+            let Some(domain) = from_proto(entry.domain) else {
+                continue;
+            };
+            write!(
+                out,
+                "  {:<9} {} item(s)",
+                format!("{}:", domain_name(domain)),
+                entry.items
+            )?;
+            if entry.unreadable > 0 {
+                write!(
+                    out,
+                    ", {} more the recovery kit has no key for",
+                    entry.unreadable
+                )?;
+            }
+            if entry.newer > 0 {
+                write!(out, ", {} more of a newer ZeroPass", entry.newer)?;
+            }
+            writeln!(out)?;
+        }
+        Ok(code)
+    }
+
+    /// `restore`: starts the vault anew from the backup just inspected.
+    pub(crate) fn restore(
+        &mut self,
+        recovery_key: &str,
+        password: &str,
+        device_name: String,
+        without_hardware: bool,
+        out: &mut impl Write,
+    ) -> CliResult<()> {
+        self.with_key_agent()?;
+        let reply = self.call(request::Body::RestoreBackup(proto::RestoreBackup {
+            recovery_key: recovery_key.to_owned(),
+            new_master_password: password.to_owned(),
+            device_name,
+            without_hardware,
+        }))?;
+        let response::Body::Status(status) = reply else {
+            return Err(unexpected());
+        };
+        self.lock_all()?;
+        writeln!(out, "restored vault {}", hex(&status.vault_id))?;
+        writeln!(
+            out,
+            "Every earlier device was removed from the vault. The recovery key on paper stays \
+            good; make a new backup (`backup`)."
+        )?;
+        Ok(())
+    }
+
+    /// `reset-password`: a new master password with the recovery key.
+    pub(crate) fn reset_password(&mut self, out: &mut impl Write) -> CliResult<()> {
+        self.vault_status()?;
+        let code = self.input.secret("Recovery key: ")?;
+        let password = self.input.new_master_password()?;
+        self.call(request::Body::ResetMasterPassword(
+            proto::ResetMasterPassword {
+                recovery_key: code.as_str().to_owned(),
+                new_master_password: password.as_str().to_owned(),
+            },
+        ))?;
+        self.lock_all()?;
+        writeln!(out, "the master password was changed")?;
+        Ok(())
+    }
+
+    /// `backup`: writes a backup file.
+    fn backup(&mut self, file: &Path, force: bool, out: &mut impl Write) -> CliResult<()> {
+        if file.exists() && !force {
+            return Err(format!("{} exists; pass --force to replace it", file.display()).into());
+        }
+        let backup = fetch_backup(|body| self.call(body))?;
+        zp_client::backup::write_file(file, &backup.file)
+            .map_err(|error| format!("cannot write {}: {error}", file.display()))?;
+        writeln!(
+            out,
+            "backed up to {} ({} KiB)",
+            file.display(),
+            backup.file.len().div_ceil(1024)
+        )?;
+        if backup.left_out > 0 {
+            writeln!(
+                out,
+                "{} change(s) are NOT in it: unlock every domain once and back up again",
+                backup.left_out
+            )?;
+        }
+        Ok(())
+    }
+
+    /// `recovery-status`.
+    fn recovery_status(&mut self, out: &mut impl Write) -> CliResult<()> {
+        let request = request::Body::RecoveryStatus(proto::RecoveryStatus {});
+        let response::Body::RecoveryStatus(status) = self.call(request)? else {
+            return Err(unexpected());
+        };
+        match &status.kit {
+            Some(kit) => {
+                writeln!(
+                    out,
+                    "recovery kit: made {} on {}",
+                    utc(kit.created_at_ms),
+                    kit.device_name
+                )?;
+                if !kit.usable {
+                    writeln!(
+                        out,
+                        "  NOT usable: that device has been revoked; make a new kit \
+                        (`recovery-kit --replace`)"
+                    )?;
+                }
+            }
+            None if status.earlier_kit => writeln!(
+                out,
+                "recovery kit: of the earlier form, which opens only copies of this vault file; \
+                make a new kit (`recovery-kit --replace`) to make backups"
+            )?,
+            None => writeln!(out, "recovery kit: none; make one with `recovery-kit`")?,
+        }
+        for domain in status.not_covered.iter().copied().filter_map(from_proto) {
+            writeln!(
+                out,
+                "  the {} domain is not covered: make a new kit (`recovery-kit --replace`)",
+                domain_name(domain)
+            )?;
+        }
+        Ok(())
+    }
+
     /// `recover`: restores access with the recovery key.
     pub(crate) fn recover(
         &mut self,
@@ -456,6 +616,8 @@ impl Remote {
                 writeln!(out, "deleted {id}")?;
             }
             Command::RecoveryKit { replace } => self.recovery_kit(replace, out)?,
+            Command::Backup { file, force } => self.backup(&file, force, out)?,
+            Command::RecoveryStatus => self.recovery_status(out)?,
             Command::Devices => {
                 let devices = self.devices()?;
                 for device in &devices {
@@ -653,7 +815,8 @@ impl Remote {
         writeln!(out)?;
         writeln!(
             out,
-            "To recover you need this key AND a backup copy of the vault file."
+            "It replaces any earlier recovery key. If the devices are lost, you need this key \
+            AND a backup file: make one now with `backup`, and keep it on another drive."
         )?;
         Ok(())
     }
