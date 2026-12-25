@@ -507,6 +507,56 @@ fn recovery_kit_restores_the_vault_in_a_new_location() {
     assert!(cli.ok(&["list"], &[PASSWORD]).contains("1 item(s)"));
 }
 
+#[test]
+fn a_backup_file_restores_the_vault_elsewhere() {
+    let cli = Cli::new();
+    cli.ok(&["init"], &[PASSWORD, PASSWORD]);
+    let login_id = added_id(&cli.ok(
+        &["add", "login", "--title", "Bank"],
+        &[PASSWORD, "login-password"],
+    ));
+    let totp_id = added_id(&cli.ok(&["add", "totp"], &[TOTP_URI]));
+    let file = cli.vault.with_file_name("mine.zpbackup");
+    let path = file.to_str().unwrap();
+    let stderr = cli.fails(&["backup", path], &[]);
+    assert!(stderr.contains("no recovery kit"), "{stderr}");
+    assert!(cli.ok(&["recovery-status"], &[]).contains("none"));
+    let code = recovery_code(&cli.ok(&["recovery-kit"], &[PASSWORD]));
+    cli.ok(&["lock"], &[]);
+    // Neither the master password nor the key store is needed.
+    let out = cli.ok(&["backup", path], &[]);
+    assert!(out.contains("backed up"), "{out}");
+    assert!(cli.fails(&["backup", path], &[]).contains("--force"));
+    cli.ok(&["backup", path, "--force"], &[]);
+    assert!(!file_contains(&file, "Bank"));
+
+    let restored = Cli::new();
+    let typed = code.to_lowercase().replace('-', " ");
+    let out = restored.ok(&["check-backup", path], &[&typed]);
+    assert!(out.contains("password: 1 item(s)"), "{out}");
+    assert!(!restored.vault.exists());
+    let out = restored.ok(
+        &["restore", path, "--name", "Second"],
+        &[&typed, NEW_PASSWORD, NEW_PASSWORD],
+    );
+    assert!(out.contains("restored vault"), "{out}");
+    let out = restored.ok(&["get", &login_id, "--reveal"], &[NEW_PASSWORD]);
+    assert!(out.contains("password: login-password"), "{out}");
+    restored.ok(&["totp", &totp_id], &[]);
+    assert!(restored.ok(&["devices"], &[]).contains("Second"));
+    // Not over a vault.
+    restored.fails(&["restore", path], &[&typed, NEW_PASSWORD, NEW_PASSWORD]);
+
+    // On the first device the same paper replaces a forgotten password.
+    cli.fails(
+        &["reset-password"],
+        &["not a recovery key", NEW_PASSWORD, NEW_PASSWORD],
+    );
+    cli.ok(&["reset-password"], &[&typed, NEW_PASSWORD, NEW_PASSWORD]);
+    let out = cli.ok(&["get", &login_id, "--reveal"], &[NEW_PASSWORD]);
+    assert!(out.contains("password: login-password"), "{out}");
+}
+
 /// Pairing and sync between two vault files through the real binaries and the
 /// real local network (mDNS + TCP), both "devices" being on this machine.
 ///

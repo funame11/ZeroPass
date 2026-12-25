@@ -189,6 +189,15 @@ pub enum ErrorCode {
     /// The agent broker: too many sign-in requests, or too many sites
     /// listed, in the last hour (`docs/spec/broker.md` §5.2).
     RateLimited = 27,
+    /// The device that made the recovery kit has been revoked: a new kit is
+    /// needed before anything can be backed up (`docs/spec/backup.md` §3).
+    RecoveryKitRevoked = 28,
+    /// The file is not a ZeroPass backup.
+    NotABackup = 29,
+    /// The backup was made by a newer version of ZeroPass.
+    UnsupportedBackup = 30,
+    /// The recovery key does not open the backup, or the file is damaged.
+    BackupNotOpened = 31,
 }
 
 // ---------------------------------------------------------------------------
@@ -202,7 +211,7 @@ pub struct Request {
     /// (`docs/spec/ipc.md` §4.3).
     #[prost(
         oneof = "request::Body",
-        tags = "1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 48, 49, 50, 51, 52, 53, 54, 55, 64, 65, 66, 80, 81, 82, 83, 96, 97, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 112, 113, 114"
+        tags = "1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 48, 49, 50, 51, 52, 53, 54, 55, 64, 65, 66, 80, 81, 82, 83, 96, 97, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 112, 113, 114"
     )]
     pub body: Option<request::Body>,
 }
@@ -320,6 +329,28 @@ pub mod request {
         /// Adds the items of an encrypted export to the vault.
         #[prost(message, tag = "19")]
         ImportExport(super::ImportExport),
+        /// Asks how the vault could be recovered (`docs/spec/backup.md`).
+        #[prost(message, tag = "20")]
+        RecoveryStatus(super::RecoveryStatus),
+        /// Makes a backup, which `ReadBackup` then fetches.
+        #[prost(message, tag = "21")]
+        MakeBackup(super::MakeBackup),
+        /// Fetches part of the backup just made.
+        #[prost(message, tag = "22")]
+        ReadBackup(super::ReadBackup),
+        /// Hands in part of a backup file, to look into or restore it.
+        #[prost(message, tag = "23")]
+        PutBackup(super::PutBackup),
+        /// Tells what the backup handed in holds.
+        #[prost(message, tag = "24")]
+        OpenBackup(super::OpenBackup),
+        /// Starts the vault anew from the backup handed in.
+        #[prost(message, tag = "25")]
+        RestoreBackup(super::RestoreBackup),
+        /// Sets a new master password with the recovery key, on a device whose
+        /// master password is forgotten.
+        #[prost(message, tag = "26")]
+        ResetMasterPassword(super::ResetMasterPassword),
         /// Sync daemon: asks where it can be reached and what it can use.
         #[prost(message, tag = "80")]
         SyncdStatus(super::SyncdStatus),
@@ -1062,7 +1093,7 @@ pub struct Response {
     /// The response.
     #[prost(
         oneof = "response::Body",
-        tags = "1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36"
+        tags = "1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40"
     )]
     pub body: Option<response::Body>,
 }
@@ -1083,7 +1114,8 @@ pub mod response {
         /// Answer to `Hello`.
         #[prost(message, tag = "3")]
         Hello(super::HelloReply),
-        /// Answer to `Status`, `CreateVault` and `RecoverVault`.
+        /// Answer to `Status`, `CreateVault`, `RecoverVault`, `RestoreBackup`
+        /// and `ResetMasterPassword`.
         #[prost(message, tag = "4")]
         Status(super::StatusReply),
         /// Answer to `ListItems`.
@@ -1187,6 +1219,18 @@ pub mod response {
         /// Answer to `BridgeAgentStart` and `BridgeAgentNext`.
         #[prost(message, tag = "36")]
         BridgeAgentRun(super::BridgeAgentRun),
+        /// Answer to `RecoveryStatus`.
+        #[prost(message, tag = "37")]
+        RecoveryStatus(super::RecoveryStatusReply),
+        /// Answer to `MakeBackup`.
+        #[prost(message, tag = "38")]
+        BackupMade(super::BackupMade),
+        /// Answer to `ReadBackup`.
+        #[prost(message, tag = "39")]
+        BackupData(super::BackupData),
+        /// Answer to `OpenBackup`.
+        #[prost(message, tag = "40")]
+        BackupContents(super::BackupContents),
     }
 }
 
@@ -2032,6 +2076,196 @@ pub struct ImportExport {
     pub passphrase: String,
 }
 
+// ---------------------------------------------------------------------------
+// Recovery and backups (`docs/spec/backup.md`, `docs/spec/ipc.md` §16)
+// ---------------------------------------------------------------------------
+
+/// The longest part of a backup file in one [`BackupData`] or [`PutBackup`].
+pub const BACKUP_CHUNK: usize = 1024 * 1024;
+
+/// The longest backup file that is made or taken in.
+pub const MAX_BACKUP: u64 = 512 * 1024 * 1024;
+
+/// Asks how the vault could be recovered. Needs no unlocked domain.
+#[derive(Clone, Copy, PartialEq, Message)]
+pub struct RecoveryStatus {}
+
+/// Answer to [`RecoveryStatus`].
+#[derive(Clone, PartialEq, Message)]
+pub struct RecoveryStatusReply {
+    /// The recovery kit of the vault, if there is one.
+    #[prost(message, optional, tag = "1")]
+    pub kit: Option<RecoveryKitInfo>,
+    /// Whether this vault file has a recovery kit of the earlier form, which
+    /// opens only copies of this very file and no backup.
+    #[prost(bool, tag = "2")]
+    pub earlier_kit: bool,
+    /// The domains the kit does not hold every key of: a new kit has to be
+    /// made to cover them.
+    #[prost(enumeration = "Domain", repeated, tag = "3")]
+    pub not_covered: Vec<i32>,
+    /// Names what a backup made now would hold; empty if none can be made. If
+    /// it equals the `state` of the last backup, nothing has changed since.
+    #[prost(bytes = "vec", tag = "4")]
+    pub backup_state: Vec<u8>,
+}
+
+/// The recovery kit of the vault.
+#[derive(Clone, PartialEq, Message)]
+pub struct RecoveryKitInfo {
+    /// Its identifier.
+    #[prost(bytes = "vec", tag = "1")]
+    pub kit_id: Vec<u8>,
+    /// When it was made, by the clock of its maker.
+    #[prost(uint64, tag = "2")]
+    pub created_at_ms: u64,
+    /// The device that made it.
+    #[prost(bytes = "vec", tag = "3")]
+    pub device_id: Vec<u8>,
+    /// That device's name.
+    #[prost(string, tag = "4")]
+    pub device_name: String,
+    /// Whether it can still be used: not if its maker has been revoked.
+    #[prost(bool, tag = "5")]
+    pub usable: bool,
+}
+
+/// Makes a backup, sealed to the recovery kit. Needs no unlocked domain. The
+/// daemon keeps one backup at a time, for a while.
+#[derive(Clone, Copy, PartialEq, Message)]
+pub struct MakeBackup {}
+
+/// Answer to [`MakeBackup`]: the file is fetched with [`ReadBackup`].
+#[derive(Clone, PartialEq, Message)]
+pub struct BackupMade {
+    /// Names this backup in `ReadBackup`.
+    #[prost(bytes = "vec", tag = "1")]
+    pub backup_id: Vec<u8>,
+    /// The length of the file.
+    #[prost(uint64, tag = "2")]
+    pub length: u64,
+    /// What the vault held (`RecoveryStatusReply::backup_state`).
+    #[prost(bytes = "vec", tag = "3")]
+    pub state: Vec<u8>,
+    /// How many versions of items are not in the backup, because this device
+    /// has to unlock their domain once more to sign them.
+    #[prost(uint32, tag = "4")]
+    pub left_out: u32,
+}
+
+/// Fetches the part of a backup that starts at `offset`.
+#[derive(Clone, PartialEq, Message)]
+pub struct ReadBackup {
+    /// Which backup.
+    #[prost(bytes = "vec", tag = "1")]
+    pub backup_id: Vec<u8>,
+    /// Where the part starts.
+    #[prost(uint64, tag = "2")]
+    pub offset: u64,
+}
+
+/// Answer to [`ReadBackup`].
+#[derive(Clone, PartialEq, Message)]
+pub struct BackupData {
+    /// The bytes, at most [`BACKUP_CHUNK`]. Shorter only at the end.
+    #[prost(bytes = "vec", tag = "1")]
+    pub data: Vec<u8>,
+}
+
+/// Hands in part of a backup file. The parts come in order; `offset` 0 starts
+/// anew and drops what was handed in before.
+#[derive(Clone, PartialEq, Message)]
+pub struct PutBackup {
+    /// Where the part starts: the length of what was handed in so far.
+    #[prost(uint64, tag = "1")]
+    pub offset: u64,
+    /// The bytes, at most [`BACKUP_CHUNK`].
+    #[prost(bytes = "vec", tag = "2")]
+    pub data: Vec<u8>,
+}
+
+/// Opens the backup handed in, tells what it holds and forgets it again.
+#[derive(Clone, PartialEq, Message, Zeroize, ZeroizeOnDrop)]
+#[prost(skip_debug)]
+pub struct OpenBackup {
+    /// The recovery key as written down by the user.
+    #[prost(string, tag = "1")]
+    pub recovery_key: String,
+}
+
+/// Answer to [`OpenBackup`].
+#[derive(Clone, PartialEq, Message)]
+pub struct BackupContents {
+    /// The vault the backup is of.
+    #[prost(bytes = "vec", tag = "1")]
+    pub vault_id: Vec<u8>,
+    /// When it was made, by the clock of its maker.
+    #[prost(uint64, tag = "2")]
+    pub created_at_ms: u64,
+    /// The device that made it.
+    #[prost(bytes = "vec", tag = "3")]
+    pub device_id: Vec<u8>,
+    /// That device's name.
+    #[prost(string, tag = "4")]
+    pub device_name: String,
+    /// What it would bring back.
+    #[prost(message, repeated, tag = "5")]
+    pub domains: Vec<BackupDomain>,
+}
+
+/// What a backup would bring back of one domain.
+#[derive(Clone, Copy, PartialEq, Message)]
+pub struct BackupDomain {
+    /// The domain.
+    #[prost(enumeration = "Domain", tag = "1")]
+    pub domain: i32,
+    /// How many items open.
+    #[prost(uint32, tag = "2")]
+    pub items: u32,
+    /// How many do not: the recovery kit does not hold their keys.
+    #[prost(uint32, tag = "3")]
+    pub unreadable: u32,
+    /// How many a newer version of ZeroPass made: this version does not know
+    /// their kind.
+    #[prost(uint32, tag = "4")]
+    pub newer: u32,
+}
+
+/// Starts the vault anew from the backup handed in, where there is no vault
+/// yet: this device becomes a new device of the vault, every earlier one is
+/// revoked and the vault keys are replaced. The recovery key stays good.
+#[derive(Clone, PartialEq, Message, Zeroize, ZeroizeOnDrop)]
+#[prost(skip_debug)]
+pub struct RestoreBackup {
+    /// The recovery key as written down by the user.
+    #[prost(string, tag = "1")]
+    pub recovery_key: String,
+    /// The new master password.
+    #[prost(string, tag = "2")]
+    pub new_master_password: String,
+    /// The name of this device; empty for the daemon's default.
+    #[prost(string, tag = "3")]
+    pub device_name: String,
+    /// Go on without a hardware key store: this device then has no one-time
+    /// codes and no passkeys, and the backup file is the only place that does.
+    #[prost(bool, tag = "4")]
+    pub without_hardware: bool,
+}
+
+/// Sets a new master password with the recovery key. Nothing else changes: no
+/// device is revoked. Not for a copy of another device's vault file, which is
+/// what [`RecoverVault`] is for.
+#[derive(Clone, PartialEq, Message, Zeroize, ZeroizeOnDrop)]
+#[prost(skip_debug)]
+pub struct ResetMasterPassword {
+    /// The recovery key as written down by the user.
+    #[prost(string, tag = "1")]
+    pub recovery_key: String,
+    /// The new master password.
+    #[prost(string, tag = "2")]
+    pub new_master_password: String,
+}
+
 /// Answer to [`ExportVault`]: the file, sealed.
 #[derive(Clone, PartialEq, Message)]
 pub struct Exported {
@@ -2221,6 +2455,9 @@ redacted_debug!(
     SyncIdentityReply,
     CreateVault,
     RecoverVault,
+    OpenBackup,
+    RestoreBackup,
+    ResetMasterPassword,
     Unlock,
     ChangeMasterPassword,
     NewTotp,

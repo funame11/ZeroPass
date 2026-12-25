@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use zp_ipc::backup::{fetch_backup, send_backup};
 use zp_ipc::proto::{self, ErrorCode, IMAGE_CHUNK, new_item, request, response};
 use zp_ipc::{Client, IpcError, Uplink, memory_pair};
 use zp_vault::{Clock, Vault};
@@ -326,6 +327,61 @@ fn the_vault_comes_back_from_what_the_app_stored() {
     }))
     .unwrap();
     assert_eq!(agent.prompts.load(Ordering::SeqCst), prompts + 1);
+}
+
+#[test]
+fn a_new_phone_starts_from_a_backup() {
+    let agent = Arc::new(FakeAgent::new(3));
+    let old = App::ready(Vec::new(), &agent);
+    old.create();
+    old.unlock_password();
+    old.add_login("Bank", "hunter2-hunter2").unwrap();
+    old.call(request::Body::Unlock(proto::Unlock {
+        domain: proto::Domain::Totp as i32,
+        master_password: String::new(),
+    }))
+    .unwrap();
+    old.call(request::Body::Unlock(proto::Unlock {
+        domain: proto::Domain::Passkey as i32,
+        master_password: String::new(),
+    }))
+    .unwrap();
+    let kit = request::Body::CreateRecoveryKit(proto::CreateRecoveryKit { replace: false });
+    let key = match old.call(kit).unwrap() {
+        response::Body::RecoveryKit(kit) => kit.recovery_key.clone(),
+        other => panic!("not a kit: {other:?}"),
+    };
+    let stores = old.stores();
+    let backup = fetch_backup(|body| old.call(body)).unwrap();
+    assert_eq!(old.stores(), stores, "a backup changes nothing");
+
+    // The same key gives this phone a new password, too.
+    old.call(request::Body::Lock(proto::Lock { domain: None }))
+        .unwrap();
+    old.call(request::Body::ResetMasterPassword(
+        proto::ResetMasterPassword {
+            recovery_key: key.clone(),
+            new_master_password: "the password after forgetting".into(),
+        },
+    ))
+    .unwrap();
+    assert_eq!(old.titles(), ["Bank"]);
+
+    let agent = Arc::new(FakeAgent::new(4));
+    let new = App::ready(Vec::new(), &agent);
+    send_backup(&backup.file, |body| new.call(body)).unwrap();
+    new.call(request::Body::RestoreBackup(proto::RestoreBackup {
+        recovery_key: key,
+        new_master_password: PASSWORD.into(),
+        device_name: "The new phone".into(),
+        without_hardware: false,
+    }))
+    .unwrap();
+    assert_eq!(new.titles(), ["Bank"]);
+    assert!(new.status().domains.iter().all(|domain| domain.available));
+    // The app has it on disk before it hears of it.
+    let mut vault = Vault::open_image(&new.disk(), Clock::system()).unwrap();
+    vault.unlock_password(PASSWORD).unwrap();
 }
 
 #[test]

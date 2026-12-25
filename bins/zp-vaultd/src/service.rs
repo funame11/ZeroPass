@@ -14,6 +14,7 @@ use zp_ipc::proto::{self, ErrorCode, request, response};
 use zp_vault::model::Content;
 use zp_vault::{Clock, CreateOptions, KdfChoice, LeftOut, Place, Vault, VaultError};
 
+use crate::backup::{self, Backups};
 use crate::broker::Agents;
 use crate::convert::{self, NewItem, bad_request, domain_name, locked, vault_error};
 use crate::port::{self, KeyAgentPort};
@@ -152,6 +153,8 @@ pub(crate) struct State {
     /// (`docs/spec/broker.md`). Only in the process that holds the password
     /// domain do they ever hold anything.
     pub(crate) agents: Agents,
+    /// Backup files on their way out and in.
+    backups: Backups,
 }
 
 /// One process's hold on the vault: the vault file and the keys of the domains
@@ -406,6 +409,7 @@ impl Service {
     pub(crate) fn tick(&self) {
         let mut state = self.state();
         Self::expire_offer(&mut state);
+        state.backups.tick();
         let State { vault, agents, .. } = &mut *state;
         if let Some(vault) = vault.as_mut() {
             // Ends the requests of AI agents that ran out of time, and every
@@ -697,6 +701,60 @@ impl Service {
         }
         .map_err(vault_error)?;
         state.vault = Some(vault);
+        self.status(state).map(response::Body::Status)
+    }
+
+    /// Sets a new master password with the recovery key. The key opens every
+    /// domain, so this is for the process for the whole vault.
+    fn reset_master_password(
+        &self,
+        state: &mut State,
+        request: &proto::ResetMasterPassword,
+    ) -> Reply {
+        self.whole()?;
+        let (vault, agents) = self.vault_and_agents(state)?;
+        let recovery_key = backup::recovery_key(&request.recovery_key)?;
+        vault
+            .reset_master_password(
+                &recovery_key,
+                &request.new_master_password,
+                KdfChoice::default(),
+            )
+            .map_err(vault_error)?;
+        agents.unlocked(vault);
+        self.status(state).map(response::Body::Status)
+    }
+
+    /// Starts the vault anew from the backup handed in.
+    fn restore_backup(&self, state: &mut State, request: &proto::RestoreBackup) -> Reply {
+        self.whole()?;
+        if state.vault.is_some() || self.on_disk() {
+            return Err(vault_error(VaultError::AlreadyExists));
+        }
+        let recovery_key = backup::recovery_key(&request.recovery_key)?;
+        // What is wrong with the file or the key comes before Windows Hello.
+        let opened = state.backups.open(&recovery_key)?;
+        let hardware = self.hardware_for_new_vault(request.without_hardware)?;
+        let options = CreateOptions {
+            device_name: Some(request.device_name.trim().to_owned())
+                .filter(|name| !name.is_empty()),
+            ..CreateOptions::default()
+        };
+        let restored = opened.restore(
+            self.place(),
+            &recovery_key,
+            &request.new_master_password,
+            hardware.as_deref(),
+            options,
+        );
+        match restored {
+            Ok(vault) => state.vault = Some(vault),
+            Err(error) => {
+                self.forget_dev_key();
+                return Err(vault_error(error));
+            }
+        }
+        state.backups.forget_incoming();
         self.status(state).map(response::Body::Status)
     }
 
@@ -1022,6 +1080,27 @@ impl Service {
             Body::CreateRecoveryKit(request) => self.create_recovery_kit(state, request),
             Body::ExportVault(request) => self.export_vault(state, &request),
             Body::ImportExport(request) => self.import_export(state, &request),
+            Body::RecoveryStatus(_) => backup::recovery_status(self.vault(state)?),
+            Body::MakeBackup(_) => {
+                self.vault(state)?;
+                let State { vault, backups, .. } = state;
+                match vault {
+                    Some(vault) => backups.make(vault),
+                    None => Err(vault_error(VaultError::NotFound)),
+                }
+            }
+            Body::ReadBackup(request) => state.backups.read(&request),
+            // Looking into a backup opens the keys of every domain.
+            Body::PutBackup(request) => {
+                self.whole()?;
+                state.backups.put(request)
+            }
+            Body::OpenBackup(request) => {
+                self.whole()?;
+                state.backups.look_into(&request)
+            }
+            Body::RestoreBackup(request) => self.restore_backup(state, &request),
+            Body::ResetMasterPassword(request) => self.reset_master_password(state, &request),
             Body::ListDevices(_) => self.list_devices(state),
             Body::RevokeDevice(request) => self.revoke_device(state, &request),
             Body::SetUpDomain(request) => self.set_up_domain(state, &request),
