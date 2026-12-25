@@ -1,6 +1,6 @@
 # ZeroPass 暗号化エクスポートとインポート仕様（export.md）
 
-- 版: 1.0（2026-12-11、P8-01 で実装と突き合わせて確定した。以後の変更は版を上げ、末尾の改訂履歴に記録する）
+- 版: 1.1（2026-12-24、レビュー。1.0 は 2026-12-11、P8-01 で実装と突き合わせて確定した。以後の変更は版を上げ、末尾の改訂履歴に記録する）
 - 関連: [`crypto.md`](crypto.md) §4（エンベロープ）・§5（鍵導出）、[`ipc.md`](ipc.md) §4.2・§13.1、[ADR-0007](../adr/0007-domain-processes-and-key-agent.md)
 - 実装: `crates/zp-crypto`（`ExportKey`）、`crates/zp-vault`（`export`）、`crates/zp-import`、`bins/zp-vaultd`、`bins/zp-cli`（`export` / `import`）、`apps/desktop`（設定の「Import」「Encrypted export」）
 - タスク: P4-07

@@ -1,6 +1,6 @@
 # ZeroPass ローカル IPC 仕様（ipc.md）
 
-- 版: 1.1（2026-12-11、P8-03。1.0 は同日、P8-01 で実装と突き合わせて確定した。以後の変更は版を上げ、末尾の改訂履歴に記録する）
+- 版: 1.2（2026-12-24、レビュー。1.0 は 2026-12-11、P8-01 で実装と突き合わせて確定した。以後の変更は版を上げ、末尾の改訂履歴に記録する）
 - 関連: [ADR-0004](../adr/0004-process-architecture.md)、[ADR-0007](../adr/0007-domain-processes-and-key-agent.md)、[ADR-0012](../adr/0012-android-vault-process.md)、[ADR-0014](../adr/0014-agent-requests-in-the-vault.md)、[脅威モデル](../threat-model.md) §4（境界 B1・B4・B7）、§6
 - 実装: `crates/zp-ipc`、`bins/zp-vaultd`、`bins/zp-keyagent`、Android の金庫プロセス（§14、`crates/zp-ffi`）、Agent Broker の要求（§15、`bins/zp-broker`）
 

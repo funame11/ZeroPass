@@ -1,6 +1,6 @@
 # ZeroPass Android アプリ仕様（android.md）
 
-- 版: 1.1（2026-12-11、P8-04。1.0 は同日、P8-01 で実装と突き合わせて確定した。以後の変更は版を上げ、末尾の改訂履歴に記録する）
+- 版: 1.2（2026-12-24、レビュー。1.0 は 2026-12-11、P8-01 で実装と突き合わせて確定した。以後の変更は版を上げ、末尾の改訂履歴に記録する）
 - 関連: [ADR-0004](../adr/0004-process-architecture.md)、[ADR-0012](../adr/0012-android-vault-process.md)、`ipc.md` §14、`ble.md`、`lan.md`、`crypto.md` §7
 - 実装: `apps/android`、`crates/zp-ffi`（UniFFI）、`bins/zp-vaultd`（金庫の処理）
 
