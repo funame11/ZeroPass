@@ -252,7 +252,8 @@ try {
     await page.getByLabel("Recovery key (from the paper)").fill(recoveryKey);
     await button("Open the backup").click();
     await page.getByText("The recovery key opens this backup.").waitFor();
-    await page.getByText("Logins and secure notes: 1").waitFor();
+    // A login and a note.
+    await page.getByText("Logins and secure notes: 2").waitFor();
     await button("Close").click();
   });
 
