@@ -8,6 +8,7 @@
 mod error;
 mod frame;
 pub mod hlc;
+mod kit;
 mod memory;
 mod merge;
 mod op;
@@ -20,14 +21,15 @@ mod wire;
 pub use error::SyncError;
 pub use frame::{FrameDecoder, encode_frame};
 pub use hlc::Hlc;
+pub use kit::{KIT_ID_LEN, KitKey, MAX_KIT_KEYS, RecoveryKit};
 pub use memory::{MemoryLog, Snapshot};
 pub use merge::{ApplyReport, Incoming, OpLog, Placement, check_incoming, place};
 pub use op::{Op, OpBody, Payload, Stamp};
 pub use registry::{ChannelPublicKey, DeviceRecord, MAX_DEVICE_NAME_LEN, Registry, Revocation};
-pub use rotation::{KeyUpdate, MAX_KEY_UPDATES};
+pub use rotation::{KeyRecords, KeyUpdate, MAX_KEY_UPDATES};
 pub use session::{InMemoryError, PROTOCOL_VERSION, Session, SessionReport, sync_in_memory};
 pub use vector::VersionVector;
 pub use wire::{
-    MAX_MESSAGE_LEN, decode_key_updates, decode_ops, decode_registry, decode_vector,
-    encode_key_updates, encode_ops, encode_registry, encode_vector,
+    MAX_MESSAGE_LEN, decode_key_records, decode_ops, decode_registry, decode_vector,
+    encode_key_records, encode_ops, encode_registry, encode_vector,
 };

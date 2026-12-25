@@ -7,7 +7,10 @@
 use prost::Message;
 use zp_crypto::{DeviceId, DomainId, ItemId, SignPublicKey, VaultId};
 
-use crate::{DeviceRecord, KeyUpdate, Op, OpBody, Payload, Revocation, SyncError, VersionVector};
+use crate::{
+    DeviceRecord, KeyRecords, KeyUpdate, KitKey, Op, OpBody, Payload, RecoveryKit, Revocation,
+    SyncError, VersionVector,
+};
 
 /// Largest encoded message accepted or produced: 1 MiB.
 pub const MAX_MESSAGE_LEN: usize = 1024 * 1024;
@@ -142,6 +145,39 @@ pub(crate) struct OpMsg {
 pub(crate) struct KeyUpdates {
     #[prost(message, repeated, tag = "1")]
     pub(crate) updates: Vec<KeyUpdateMsg>,
+    /// Since `sync.md` 1.3; earlier versions skip it.
+    #[prost(message, optional, tag = "2")]
+    pub(crate) kit: Option<RecoveryKitMsg>,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub(crate) struct RecoveryKitMsg {
+    #[prost(bytes = "vec", tag = "1")]
+    pub(crate) kit_id: Vec<u8>,
+    #[prost(bytes = "vec", tag = "2")]
+    pub(crate) kit_pk: Vec<u8>,
+    #[prost(uint64, tag = "3")]
+    pub(crate) serial: u64,
+    #[prost(uint64, tag = "4")]
+    pub(crate) created_at_ms: u64,
+    #[prost(bytes = "vec", tag = "5")]
+    pub(crate) device_id: Vec<u8>,
+    #[prost(message, repeated, tag = "6")]
+    pub(crate) keys: Vec<KitKeyMsg>,
+    #[prost(bytes = "vec", tag = "7")]
+    pub(crate) signature: Vec<u8>,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub(crate) struct KitKeyMsg {
+    #[prost(uint32, tag = "1")]
+    pub(crate) domain: u32,
+    #[prost(uint32, tag = "2")]
+    pub(crate) epoch: u32,
+    #[prost(bytes = "vec", tag = "3")]
+    pub(crate) tag: Vec<u8>,
+    #[prost(bytes = "vec", tag = "4")]
+    pub(crate) wrapped_key: Vec<u8>,
 }
 
 #[derive(Clone, PartialEq, Message)]
@@ -339,14 +375,92 @@ impl TryFrom<KeyUpdateMsg> for KeyUpdate {
 
     fn try_from(message: KeyUpdateMsg) -> Result<Self, SyncError> {
         Ok(Self {
-            domain: u8::try_from(message.domain)
-                .ok()
-                .and_then(DomainId::from_u8)
-                .ok_or(MALFORMED)?,
+            domain: domain(message.domain)?,
             epoch: message.epoch,
             device_id: device_id(&message.device_id)?,
             wrapped_key: message.wrapped_key,
             signature: array(message.signature)?,
+        })
+    }
+}
+
+fn domain(value: u32) -> Result<DomainId, SyncError> {
+    u8::try_from(value)
+        .ok()
+        .and_then(DomainId::from_u8)
+        .ok_or(MALFORMED)
+}
+
+impl From<&RecoveryKit> for RecoveryKitMsg {
+    fn from(kit: &RecoveryKit) -> Self {
+        Self {
+            kit_id: kit.kit_id.to_vec(),
+            kit_pk: kit.kit_pk.to_vec(),
+            serial: kit.serial,
+            created_at_ms: kit.created_at_ms,
+            device_id: kit.device_id.as_bytes().to_vec(),
+            keys: kit
+                .keys
+                .iter()
+                .map(|key| KitKeyMsg {
+                    domain: u32::from(key.domain.as_u8()),
+                    epoch: key.epoch,
+                    tag: key.tag.to_vec(),
+                    wrapped_key: key.wrapped_key.clone(),
+                })
+                .collect(),
+            signature: kit.signature.to_vec(),
+        }
+    }
+}
+
+impl TryFrom<RecoveryKitMsg> for RecoveryKit {
+    type Error = SyncError;
+
+    fn try_from(message: RecoveryKitMsg) -> Result<Self, SyncError> {
+        Ok(Self {
+            kit_id: array(message.kit_id)?,
+            kit_pk: array(message.kit_pk)?,
+            serial: message.serial,
+            created_at_ms: message.created_at_ms,
+            device_id: device_id(&message.device_id)?,
+            keys: message
+                .keys
+                .into_iter()
+                .map(|key| {
+                    Ok(KitKey {
+                        domain: domain(key.domain)?,
+                        epoch: key.epoch,
+                        tag: array(key.tag)?,
+                        wrapped_key: key.wrapped_key,
+                    })
+                })
+                .collect::<Result<_, SyncError>>()?,
+            signature: array(message.signature)?,
+        })
+    }
+}
+
+impl From<&KeyRecords> for KeyUpdates {
+    fn from(records: &KeyRecords) -> Self {
+        Self {
+            updates: records.updates.iter().map(Into::into).collect(),
+            kit: records.kit.as_ref().map(Into::into),
+        }
+    }
+}
+
+impl TryFrom<KeyUpdates> for KeyRecords {
+    type Error = SyncError;
+
+    fn try_from(message: KeyUpdates) -> Result<Self, SyncError> {
+        Ok(Self {
+            updates: message
+                .updates
+                .into_iter()
+                .map(TryInto::try_into)
+                .collect::<Result<_, _>>()?,
+            kit: message.kit.map(TryInto::try_into).transpose()?,
         })
     }
 }
@@ -396,23 +510,16 @@ pub fn decode_vector(bytes: &[u8]) -> Result<VersionVector, SyncError> {
         .try_into()
 }
 
-/// Serialises key updates.
-pub fn encode_key_updates<'a>(updates: impl IntoIterator<Item = &'a KeyUpdate>) -> Vec<u8> {
-    KeyUpdates {
-        updates: updates.into_iter().map(Into::into).collect(),
-    }
-    .encode_to_vec()
+/// Serialises key updates and the recovery kit.
+pub fn encode_key_records(records: &KeyRecords) -> Vec<u8> {
+    KeyUpdates::from(records).encode_to_vec()
 }
 
-/// Parses what [`encode_key_updates`] produced. The updates are not verified
-/// here.
-pub fn decode_key_updates(bytes: &[u8]) -> Result<Vec<KeyUpdate>, SyncError> {
+/// Parses what [`encode_key_records`] produced. Nothing is verified here.
+pub fn decode_key_records(bytes: &[u8]) -> Result<KeyRecords, SyncError> {
     KeyUpdates::decode(bytes)
         .map_err(|_| SyncError::MalformedMessage("not a list of key updates"))?
-        .updates
-        .into_iter()
-        .map(TryInto::try_into)
-        .collect()
+        .try_into()
 }
 
 /// Parses what [`encode_registry`] produced. The records are not verified here;

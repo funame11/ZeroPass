@@ -34,7 +34,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [envelope_open, item_decode, otpauth_parse]
+        target: [backup_open, envelope_open, item_decode, otpauth_parse]
     env:
       SECONDS_PER_TARGET: ${{ inputs.seconds || '600' }}
     steps:

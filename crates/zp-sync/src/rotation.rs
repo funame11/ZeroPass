@@ -8,7 +8,7 @@
 use sha2::{Digest, Sha256};
 use zp_crypto::{DeviceId, DeviceSigningKey, DomainId, SignatureBytes, VaultId, WRAPPED_KEY_LEN};
 
-use crate::{Registry, SyncError};
+use crate::{RecoveryKit, Registry, SyncError};
 
 const LABEL_KEY_UPDATE: &[u8] = b"zeropass/v1/key-update\0";
 
@@ -29,6 +29,17 @@ pub struct KeyUpdate {
     pub wrapped_key: Vec<u8>,
     /// The rotating device's signature over the fields above.
     pub signature: SignatureBytes,
+}
+
+/// What a device tells another about keys: the rotations, and the recovery kit
+/// of the vault. All of it is only for a peer that has been checked against the
+/// registry.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct KeyRecords {
+    /// The key updates.
+    pub updates: Vec<KeyUpdate>,
+    /// The newest recovery kit, if there is one.
+    pub kit: Option<RecoveryKit>,
 }
 
 impl KeyUpdate {

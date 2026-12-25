@@ -19,6 +19,13 @@ zp-crypto = { path = "../crates/zp-crypto" }
 zp-vault = { path = "../crates/zp-vault" }
 
 [[bin]]
+name = "backup_open"
+path = "fuzz_targets/backup_open.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "envelope_open"
 path = "fuzz_targets/envelope_open.rs"
 test = false

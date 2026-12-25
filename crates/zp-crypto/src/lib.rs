@@ -3,6 +3,7 @@
 //! The byte-level formats implemented here are specified in `docs/spec/crypto.md`.
 //! This crate must never gain a networking dependency (see ADR-0004).
 
+mod backup;
 mod context;
 mod device;
 mod domain;
@@ -19,6 +20,7 @@ mod sealed;
 mod secret;
 mod signature_store;
 
+pub use backup::{BackupKey, KEY_TAG_LEN, seal_backup};
 pub use context::{DeviceId, ItemContext, ItemId, VaultId};
 pub use device::{
     ChannelKey, DeviceSigningKey, PUBLIC_KEY_LEN, SIGNATURE_LEN, SignPublicKey, SignatureBytes,

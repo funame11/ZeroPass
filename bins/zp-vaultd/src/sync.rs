@@ -6,7 +6,7 @@
 use zp_crypto::{DomainId, ItemId};
 use zp_ipc::proto::{self, ErrorCode, request, response};
 use zp_sync::{
-    OpLog, decode_key_updates, decode_ops, decode_registry, encode_key_updates, encode_ops,
+    OpLog, decode_key_records, decode_ops, decode_registry, encode_key_records, encode_ops,
     encode_registry, encode_vector,
 };
 use zp_vault::Vault;
@@ -104,12 +104,12 @@ pub(crate) fn handle(vault: &mut Vault, request: request::Body) -> Reply {
         }
         Body::SyncApply(request) => apply(vault, &request).map(|(reply, _)| reply),
         Body::SyncKeyUpdates(_) => {
-            let updates = vault.key_updates().map_err(vault_error)?;
-            data(encode_key_updates(&updates))
+            let records = vault.key_records().map_err(vault_error)?;
+            data(encode_key_records(&records))
         }
         Body::SyncMergeKeyUpdates(request) => {
-            let updates = decode_key_updates(&request.updates).map_err(rejected)?;
-            let added = vault.merge_key_updates(updates).map_err(vault_error)?;
+            let records = decode_key_records(&request.updates).map_err(rejected)?;
+            let added = vault.merge_key_records(records).map_err(vault_error)?;
             merged(added, 0, 0)
         }
         _ => Err(convert::bad_request("not a sync request")),

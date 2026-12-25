@@ -182,8 +182,25 @@ CREATE TABLE key_links (
 ) STRICT, WITHOUT ROWID;
 ";
 
+/// Migration 4: the recovery kit of the vault (`docs/spec/backup.md` §2).
+const MIGRATION_0004: &str = "
+-- The newest recovery kit known, whichever device made it: the vault keys
+-- wrapped under keys that only the recovery key on paper gives, and the public
+-- key that backups are sealed to. An older kit is overwritten, so that its
+-- paper opens nothing any more.
+CREATE TABLE recovery_kit (
+    id     INTEGER PRIMARY KEY CHECK (id = 1),
+    record BLOB NOT NULL
+) STRICT;
+";
+
 /// All migrations, in order. Never edit or remove an entry; append new ones.
-pub(crate) const MIGRATIONS: &[&str] = &[MIGRATION_0001, MIGRATION_0002, MIGRATION_0003];
+pub(crate) const MIGRATIONS: &[&str] = &[
+    MIGRATION_0001,
+    MIGRATION_0002,
+    MIGRATION_0003,
+    MIGRATION_0004,
+];
 
 /// The schema version this build reads and writes.
 pub const SCHEMA_VERSION: u32 = MIGRATIONS.len() as u32;
@@ -250,6 +267,7 @@ mod tests {
                 "key_slots",
                 "key_updates",
                 "meta",
+                "recovery_kit",
                 "sync_state",
                 "version_vector"
             ]

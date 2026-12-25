@@ -11,8 +11,8 @@ use zp_crypto::{DeviceId, DeviceSigningKey, DomainId, ItemId, VaultId};
 
 use crate::merge::{ApplyReport, Incoming, OpLog, Placement, check_incoming, place};
 use crate::{
-    ChannelPublicKey, DeviceRecord, Hlc, KeyUpdate, Op, OpBody, Payload, Registry, Revocation,
-    SyncError, VersionVector,
+    ChannelPublicKey, DeviceRecord, Hlc, KeyRecords, KeyUpdate, KitKey, Op, OpBody, Payload,
+    RecoveryKit, Registry, Revocation, SyncError, VersionVector,
 };
 
 type OpId = (DeviceId, u64);
@@ -26,6 +26,7 @@ pub struct MemoryLog {
     registry: Registry,
     ops: BTreeMap<OpId, Op>,
     key_updates: BTreeSet<KeyUpdate>,
+    kit: Option<RecoveryKit>,
     vector: VersionVector,
     /// The current version of each item.
     current: BTreeMap<ItemId, OpId>,
@@ -96,6 +97,7 @@ impl MemoryLog {
             registry,
             ops: BTreeMap::new(),
             key_updates: BTreeSet::new(),
+            kit: None,
             vector: VersionVector::new(),
             current: BTreeMap::new(),
             clock: Hlc::resume_after(0),
@@ -117,6 +119,33 @@ impl MemoryLog {
         );
         self.key_updates.insert(update.clone());
         update
+    }
+
+    /// Makes a recovery kit in place of the one held. `wrapped_key` stands in
+    /// for the vault key wrapped under the recovery key.
+    pub fn make_kit(&mut self, kit_id: [u8; 16], wrapped_key: Vec<u8>) -> RecoveryKit {
+        let mut kit = RecoveryKit {
+            kit_id,
+            kit_pk: [0; 32],
+            serial: RecoveryKit::next_serial(self.now_ms, self.kit.as_ref(), &self.registry),
+            created_at_ms: self.now_ms,
+            device_id: self.device_id,
+            keys: vec![KitKey {
+                domain: DomainId::Password,
+                epoch: 1,
+                tag: [0; 8],
+                wrapped_key,
+            }],
+            signature: [0; 64],
+        };
+        kit.sign(&self.vault_id, &self.signing_key);
+        self.kit = Some(kit.clone());
+        kit
+    }
+
+    /// The recovery kit held.
+    pub fn kit(&self) -> Option<&RecoveryKit> {
+        self.kit.as_ref()
     }
 
     /// Sets this device's wall clock.
@@ -287,17 +316,33 @@ impl OpLog for MemoryLog {
             .collect())
     }
 
-    fn key_updates(&self) -> Result<Vec<KeyUpdate>, SyncError> {
-        Ok(self.key_updates.iter().cloned().collect())
+    fn key_records(&self) -> Result<KeyRecords, SyncError> {
+        Ok(KeyRecords {
+            updates: self.key_updates.iter().cloned().collect(),
+            kit: self.kit.clone(),
+        })
     }
 
-    fn merge_key_updates(&mut self, updates: Vec<KeyUpdate>) -> Result<usize, SyncError> {
-        for update in &updates {
+    fn merge_key_records(&mut self, records: KeyRecords) -> Result<usize, SyncError> {
+        for update in &records.updates {
             update.verify(&self.vault_id, &self.registry)?;
         }
+        if let Some(kit) = &records.kit {
+            kit.verify(&self.vault_id, &self.registry)?;
+        }
         let before = self.key_updates.len();
-        self.key_updates.extend(updates);
-        Ok(self.key_updates.len() - before)
+        self.key_updates.extend(records.updates);
+        let mut added = self.key_updates.len() - before;
+        if let Some(kit) = records.kit
+            && self
+                .kit
+                .as_ref()
+                .is_none_or(|held| kit.replaces(held, &self.registry))
+        {
+            self.kit = Some(kit);
+            added += 1;
+        }
+        Ok(added)
     }
 
     fn apply(&mut self, ops: Vec<Op>) -> Result<ApplyReport, SyncError> {

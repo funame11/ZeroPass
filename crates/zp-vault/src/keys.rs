@@ -16,9 +16,12 @@
 
 use rusqlite::{Connection, params};
 use zeroize::Zeroizing;
-use zp_crypto::{DeviceId, Domain, DomainId, KEY_LEN, Passkey, Password, Totp, VaultKey};
-use zp_sync::{KeyUpdate, Revocation};
+use zp_crypto::{
+    DeviceId, Domain, DomainId, KEY_LEN, KEY_TAG_LEN, Passkey, Password, Totp, VaultKey,
+};
+use zp_sync::{KeyRecords, KeyUpdate, Revocation};
 
+use crate::kit::put_recovery_kit;
 use crate::{Store, Vault, VaultError};
 
 /// Where the item code gets vault keys from: a single key (generation 1), or
@@ -240,24 +243,47 @@ impl Store {
         Ok(updates)
     }
 
-    /// Every key update held: what a sync partner in good standing is offered.
+    /// Every key update held.
     pub fn key_updates(&self) -> Result<Vec<KeyUpdate>, VaultError> {
         self.stored_key_updates(None)
     }
 
-    /// Verifies key updates received from a sync partner against the registry
-    /// and stores them. Returns how many were new. Needs no vault key: the
-    /// domain applies them the next time it is used.
-    pub fn merge_key_updates(&mut self, updates: Vec<KeyUpdate>) -> Result<usize, VaultError> {
+    /// Every key update held and the recovery kit: what a sync partner in good
+    /// standing is offered.
+    pub fn key_records(&self) -> Result<KeyRecords, VaultError> {
+        Ok(KeyRecords {
+            updates: self.key_updates()?,
+            kit: self.recovery_kit()?,
+        })
+    }
+
+    /// Verifies the key updates and the recovery kit received from a sync
+    /// partner against the registry and stores them, the kit if it is newer
+    /// than the one held. Returns how many were new. Needs no vault key: a
+    /// domain applies its updates the next time it is used.
+    pub fn merge_key_records(&mut self, records: KeyRecords) -> Result<usize, VaultError> {
         let registry = self.registry()?;
         let vault_id = self.vault_id();
-        for update in &updates {
+        for update in &records.updates {
             update.verify(&vault_id, &registry)?;
         }
+        let kit = match records.kit {
+            Some(kit) => {
+                kit.verify(&vault_id, &registry)?;
+                let held = self.recovery_kit()?;
+                held.is_none_or(|held| kit.replaces(&held, &registry))
+                    .then_some(kit)
+            }
+            None => None,
+        };
         let tx = self.conn.transaction()?;
         let mut added = 0;
-        for update in &updates {
+        for update in &records.updates {
             added += insert_key_update(&tx, update)?;
+        }
+        if let Some(kit) = &kit {
+            put_recovery_kit(&tx, kit)?;
+            added += 1;
         }
         tx.commit()?;
         Ok(added)
@@ -401,6 +427,50 @@ impl Store {
             }
         }
         Ok(KeyRing::assemble(entries, stamp))
+    }
+
+    /// Whether the keys of `ring` named by `tags` lead to all of its keys by way
+    /// of the key updates alone, without this device's own key links: whether a
+    /// recovery kit with these keys opens everything the ring opens.
+    pub(crate) fn leads_to_all<D: Domain>(
+        &self,
+        ring: &KeyRing<D>,
+        tags: &[[u8; KEY_TAG_LEN]],
+    ) -> Result<bool, VaultError> {
+        let vault_id = self.vault_id();
+        let mut reached = Vec::with_capacity(ring.entries.len());
+        for entry in &ring.entries {
+            reached.push(tags.contains(&entry.key.tag(&vault_id)?));
+        }
+        let updates = self.stored_key_updates(Some(D::ID))?;
+        loop {
+            let mut progressed = false;
+            for update in &updates {
+                let opened = ring
+                    .entries
+                    .iter()
+                    .zip(&reached)
+                    .filter(|(entry, reached)| {
+                        **reached && entry.epoch.checked_add(1) == Some(update.epoch)
+                    })
+                    .find_map(|(entry, _)| {
+                        entry
+                            .key
+                            .unwrap_successor(&vault_id, update.epoch, &update.wrapped_key)
+                            .ok()
+                    });
+                let Some(key) = opened else { continue };
+                for (entry, reached) in ring.entries.iter().zip(&mut reached) {
+                    if !*reached && entry.epoch == update.epoch && same_key(&entry.key, &key) {
+                        *reached = true;
+                        progressed = true;
+                    }
+                }
+            }
+            if !progressed {
+                return Ok(reached.iter().all(|reached| *reached));
+            }
+        }
     }
 
     /// The ring rebuilt from what the file holds now, if that differs from what
