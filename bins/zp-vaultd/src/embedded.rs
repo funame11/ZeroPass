@@ -192,7 +192,11 @@ impl Inner {
     /// Approves or denies a sign-in request of an AI agent, as the front
     /// of the daemon does.
     fn agent_decide(&self, decide: &proto::AgentDecide) -> Reply {
-        let verified = decide.approve && self.service.agent_may_approve(&decide.request_id)?;
+        let verified = decide.approve
+            && self
+                .service
+                .agent_may_approve(&decide.request_id)?
+                .is_some();
         if verified {
             self.verify_for_approval(&decide.master_password)?;
         }

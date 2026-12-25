@@ -300,6 +300,10 @@ struct Recorded {
 }
 
 impl Recorded {
+    fn site(&self) -> String {
+        self.record.origin.clone()
+    }
+
     /// Reads the record of `id` and the decisions on it.
     fn read(vault: &mut Vault, id: &[u8]) -> Result<Self, proto::Error> {
         let id = convert::item_id(id).map_err(|_| unknown_request())?;
@@ -405,6 +409,10 @@ struct Run {
 }
 
 impl Request {
+    fn site(&self) -> String {
+        self.record.origin.clone()
+    }
+
     fn state(&self) -> AgentState {
         self.record.state()
     }
@@ -575,24 +583,26 @@ impl Agents {
         }))
     }
 
-    /// Whether the request `id` waits for an answer that may be an
+    /// The site of the request `id`, if it waits for an answer that may be an
     /// approval: only then is the user asked to verify (§6.2). Otherwise
     /// deciding on it changes nothing.
     pub(crate) fn may_approve(
         &mut self,
         vault: &mut Vault,
         id: &[u8],
-    ) -> Result<bool, proto::Error> {
+    ) -> Result<Option<String>, proto::Error> {
         let now = self.now();
         self.refresh(vault, now);
         if !vault.is_unlocked(DomainId::Password) {
             return Err(convert::locked(DomainId::Password));
         }
         if let Ok(index) = self.index(id) {
-            return Ok(self.requests[index].state() == AgentState::Pending);
+            let request = &self.requests[index];
+            return Ok((request.state() == AgentState::Pending).then(|| request.site()));
         }
         let device = vault.device_id().as_bytes().to_vec();
-        Ok(Recorded::read(vault, id)?.open(&device, now))
+        let recorded = Recorded::read(vault, id)?;
+        Ok(recorded.open(&device, now).then(|| recorded.site()))
     }
 
     /// Approves or denies the request `id` (§6.2, §6.3); an approval only

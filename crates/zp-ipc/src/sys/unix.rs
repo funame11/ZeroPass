@@ -57,16 +57,18 @@ fn identify(stream: &UnixStream) -> io::Result<PeerProcess> {
         ));
     }
     let pid = credentials.pid.as_raw_nonzero().get();
+    let found = executables::of(pid);
     Ok(PeerProcess {
         pid: u32::try_from(pid).ok(),
-        executable: executables::of(pid),
+        started: found.as_ref().map(|found| found.started),
+        executable: found.map(|found| found.path),
     })
 }
 
-/// The executables of other processes, read from `/proc/<pid>/exe`: here, or
-/// in a helper process started before this one entered its sandbox. Landlock
-/// keeps a sandboxed process from reading that link for processes outside
-/// its sandbox (`ipc.md` §9.2).
+/// The executables of other processes and when they started, read from
+/// `/proc/<pid>`: here, or in a helper process started before this one
+/// entered its sandbox. Landlock keeps a sandboxed process from reading that
+/// for processes outside its sandbox (`ipc.md` §9.2).
 #[cfg(target_os = "linux")]
 pub(crate) mod executables {
     use std::ffi::OsString;
@@ -81,7 +83,8 @@ pub(crate) mod executables {
 
     /// The helper, and the pipes to it: a request is a process ID (4 bytes,
     /// little-endian), the answer the length of the path (4 bytes, 0 if
-    /// unknown) and the path.
+    /// unknown), the path, and unless it is unknown when the process started
+    /// (8 bytes).
     struct Helper {
         _child: Child,
         requests: ChildStdin,
@@ -90,12 +93,35 @@ pub(crate) mod executables {
 
     static HELPER: OnceLock<Mutex<Helper>> = OnceLock::new();
 
-    fn read(pid: i32) -> Option<PathBuf> {
-        std::fs::read_link(format!("/proc/{pid}/exe")).ok()
+    /// What is known about a process.
+    #[derive(Debug, PartialEq, Eq)]
+    pub(crate) struct Found {
+        /// Its executable.
+        pub(crate) path: PathBuf,
+        /// When it started, in clock ticks since the system started.
+        pub(crate) started: u64,
     }
 
-    /// The executable of process `pid`, if it can be told.
-    pub(crate) fn of(pid: i32) -> Option<PathBuf> {
+    /// The start time in the text of `/proc/<pid>/stat`: the 22nd field. The
+    /// second is the program's name in parentheses, which may hold anything.
+    fn start_time(stat: &str) -> Option<u64> {
+        let (_, rest) = stat.rsplit_once(')')?;
+        rest.split_ascii_whitespace().nth(19)?.parse().ok()
+    }
+
+    fn read(pid: i32) -> Option<Found> {
+        let started = || start_time(&std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?);
+        let before = started()?;
+        let path = std::fs::read_link(format!("/proc/{pid}/exe")).ok()?;
+        // Both of the same process, should the number be used again meanwhile.
+        (started()? == before).then_some(Found {
+            path,
+            started: before,
+        })
+    }
+
+    /// The executable of process `pid` and when it started, if it can be told.
+    pub(crate) fn of(pid: i32) -> Option<Found> {
         let Some(helper) = HELPER.get() else {
             return read(pid);
         };
@@ -109,7 +135,7 @@ pub(crate) mod executables {
     }
 
     impl Helper {
-        fn ask(&mut self, pid: i32) -> io::Result<Option<PathBuf>> {
+        fn ask(&mut self, pid: i32) -> io::Result<Option<Found>> {
             self.requests.write_all(&pid.to_le_bytes())?;
             self.requests.flush()?;
             let mut length = [0u8; 4];
@@ -126,7 +152,12 @@ pub(crate) mod executables {
             }
             let mut path = vec![0u8; length];
             self.answers.read_exact(&mut path)?;
-            Ok(Some(PathBuf::from(OsString::from_vec(path))))
+            let mut started = [0u8; 8];
+            self.answers.read_exact(&mut started)?;
+            Ok(Some(Found {
+                path: PathBuf::from(OsString::from_vec(path)),
+                started: u64::from_le_bytes(started),
+            }))
         }
     }
 
@@ -166,14 +197,20 @@ pub(crate) mod executables {
                 Err(error) => return Err(error),
             }
             let pid = i32::from_le_bytes(pid);
-            let path = if pid > 0 { read(pid) } else { None };
-            let bytes = path
-                .as_ref()
-                .map(|path| path.as_os_str().as_bytes())
-                .filter(|bytes| bytes.len() <= MAX_PATH)
-                .unwrap_or_default();
-            output.write_all(&(bytes.len() as u32).to_le_bytes())?;
-            output.write_all(bytes)?;
+            let found = if pid > 0 { read(pid) } else { None };
+            let found = found.filter(|found| {
+                let length = found.path.as_os_str().len();
+                length > 0 && length <= MAX_PATH
+            });
+            match found {
+                Some(found) => {
+                    let bytes = found.path.as_os_str().as_bytes();
+                    output.write_all(&(bytes.len() as u32).to_le_bytes())?;
+                    output.write_all(bytes)?;
+                    output.write_all(&found.started.to_le_bytes())?;
+                }
+                None => output.write_all(&0u32.to_le_bytes())?,
+            }
             output.flush()?;
         }
     }
@@ -193,21 +230,30 @@ pub(crate) mod executables {
 
             let own = std::env::current_exe().unwrap();
             let own = own.as_os_str().as_bytes();
+            let started = read(std::process::id() as i32).unwrap().started;
+            assert_ne!(started, 0);
             let mut expected = (own.len() as u32).to_le_bytes().to_vec();
             expected.extend_from_slice(own);
+            expected.extend_from_slice(&started.to_le_bytes());
             expected.extend_from_slice(&0u32.to_le_bytes());
             expected.extend_from_slice(&0u32.to_le_bytes());
             assert_eq!(answers, expected);
+        }
+
+        #[test]
+        fn a_program_cannot_choose_its_start_time_by_its_name() {
+            let fields = "S 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 4242 20 21";
+            assert_eq!(start_time(&format!("77 (cat) {fields}")), Some(4242));
+            let name = "x) S 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 1 (";
+            assert_eq!(start_time(&format!("77 ({name}) {fields}")), Some(4242));
+            assert_eq!(start_time("77 (cat) S 1"), None);
         }
     }
 }
 
 #[cfg(not(target_os = "linux"))]
 fn identify(_stream: &UnixStream) -> io::Result<PeerProcess> {
-    Ok(PeerProcess {
-        pid: None,
-        executable: None,
-    })
+    Ok(PeerProcess::UNKNOWN)
 }
 
 /// The listening end of an endpoint.

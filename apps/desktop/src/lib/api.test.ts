@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 
 import {
   agentOutcome,
+  confirmation,
+  confirmed,
   domainState,
   errorMessage,
   groupsMatch,
@@ -186,5 +188,49 @@ describe("update checks", () => {
       "ZeroPass could not check for updates: offline",
     );
     expect(updateWords({ status: "not-checked" })).toBe("This build of ZeroPass does not check for updates.");
+  });
+});
+
+describe("confirming with the master password", () => {
+  const needed = { code: "PasswordNeeded", message: "", domain: null };
+  const wrong = { code: "WrongPassword", message: "", domain: null };
+
+  function asking(answers: (string | null)[]) {
+    const problems: string[] = [];
+    confirmation.ask = async (problem) => {
+      problems.push(problem);
+      return answers.shift() ?? null;
+    };
+    return problems;
+  }
+
+  it("is not asked for when nothing needs it", async () => {
+    const problems = asking([]);
+    await expect(confirmed(async () => "done")).resolves.toBe("done");
+    expect(problems).toEqual([]);
+  });
+
+  it("asks again after a wrong password, then does it once", async () => {
+    const problems = asking(["guess", "right"]);
+    const tried: string[] = [];
+    const result = confirmed(
+      () => Promise.reject(needed),
+      async (password) => {
+        tried.push(password);
+        if (password !== "right") throw wrong;
+        return "done";
+      },
+    );
+    await expect(result).resolves.toBe("done");
+    expect(tried).toEqual(["guess", "right"]);
+    expect(problems).toEqual(["", "That is not the master password."]);
+  });
+
+  it("does nothing when the user cancels, or on another error", async () => {
+    asking([null]);
+    await expect(confirmed(() => Promise.reject(needed))).rejects.toMatchObject({ code: "UserCancelled" });
+    const problems = asking([]);
+    await expect(confirmed(() => Promise.reject(wrong))).rejects.toBe(wrong);
+    expect(problems).toEqual([]);
   });
 });

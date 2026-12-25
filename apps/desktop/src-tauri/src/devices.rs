@@ -85,8 +85,8 @@ pub(crate) async fn list_devices(app: AppHandle) -> CommandResult<Vec<Device>> {
     .await
 }
 
-/// Revokes a device and replaces the vault keys. Every domain must be open:
-/// the hardware-bound ones are opened with Windows Hello if necessary.
+/// Revokes a device and replaces the vault keys. The user confirms it every
+/// time (Windows Hello, or the master password).
 ///
 /// If this device lacks one-time codes or passkeys that other devices seem to
 /// have, the daemon refuses (`KeysAtRisk`) unless `even_without_keys`.
@@ -298,11 +298,35 @@ fn qr_data_url(text: &str) -> String {
     url
 }
 
-/// Starts offering a pairing: every domain is unlocked (Windows Hello may
-/// ask), a code is made and shown once the sync daemon waits. Returns at
-/// once; the page follows with [`pair_progress`].
+/// Starts offering a pairing: the user confirms it with Windows Hello, a code
+/// is made and shown once the sync daemon waits. Returns at once; the page
+/// follows with [`pair_progress`]. On a device without Windows Hello it takes
+/// the master password (`PasswordNeeded`).
 #[tauri::command]
-pub(crate) fn pair_start(app: AppHandle, state: tauri::State<'_, AppState>) -> CommandResult<()> {
+pub(crate) async fn pair_start(app: AppHandle, password: Option<String>) -> CommandResult<()> {
+    let password = password.map(Zeroizing::new);
+    blocking(app.clone(), move |state| {
+        let hardware = state
+            .status()?
+            .domains
+            .iter()
+            .any(|entry| entry.available && entry.domain != proto::Domain::Password as i32);
+        if hardware {
+            return Ok(());
+        }
+        // What the daemon would answer in the thread, where nobody can be
+        // asked any more.
+        let Some(password) = password else {
+            return Err(proto::Error::new(
+                proto::ErrorCode::PasswordNeeded,
+                "confirm this with the master password",
+            )
+            .into());
+        };
+        state.confirm_with_password(&password)
+    })
+    .await?;
+    let state = app.state::<AppState>();
     let pairing = &state.pairing;
     if pairing.running.swap(true, Ordering::SeqCst) {
         return Err(CommandError::client(
@@ -336,19 +360,6 @@ pub(crate) fn pair_start(app: AppHandle, state: tauri::State<'_, AppState>) -> C
 
 fn admit(state: &AppState) -> CommandResult<proto::PairDone> {
     let pairing = &state.pairing;
-    // Admitting a device hands over every vault key: every domain must be
-    // unlocked. The password domain is (the vault screen is open); the
-    // others are opened here.
-    for domain in [proto::Domain::Totp, proto::Domain::Passkey] {
-        let status = state.status()?;
-        let needs = status
-            .domains
-            .iter()
-            .any(|entry| entry.domain == domain as i32 && entry.available && !entry.unlocked);
-        if needs {
-            state.unlock_hardware(domain)?;
-        }
-    }
     let done = pairing::admit(
         state.daemon.vault(),
         state.daemon.choice(),

@@ -167,7 +167,7 @@ function messageFor(state: PageState): string | null {
     case "not_running":
       return "ZeroPass is not running.";
     case "cancelled":
-      return "Windows Hello was cancelled.";
+      return "You did not confirm this in ZeroPass.";
     case "no_vault":
       return "ZeroPass has no vault yet.";
     case "unavailable":

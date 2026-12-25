@@ -5,6 +5,7 @@
 // tab's top frame (./agent.ts) fills in, sends and empties.
 
 import type { AgentOrder, View, ViewReport } from "./agent";
+import { failed } from "./protocol";
 
 /** How long signing in may take (docs/spec/broker.md §5.2). */
 export const RUN_MS = 3 * 60_000;
@@ -72,6 +73,8 @@ export function decide(
 export interface RunWorld {
   /** Asks the bridge. */
   ask(request: Record<string, unknown>): Promise<Record<string, unknown>>;
+  /** Has the user confirm this browser (docs/spec/extension.md §13). */
+  confirm(): Promise<void>;
   /** Opens `url` in the tab. */
   open(tab: number, url: string): Promise<void>;
   /** Has the tab's top frame empty its fields. */
@@ -96,6 +99,7 @@ const wait: AgentOrder = { do: "wait" };
 
 export class AgentRuns {
   private readonly runs = new Map<number, Run>();
+  private confirming = false;
 
   constructor(private readonly world: RunWorld) {}
 
@@ -113,8 +117,19 @@ export class AgentRuns {
   async start(tab: number, page: string, origin: string): Promise<boolean> {
     if (this.runs.has(tab)) return false;
     let reply: Record<string, unknown>;
+    const ask = () => this.world.ask({ type: "agent_start", origin, top: "" });
     try {
-      reply = await this.world.ask({ type: "agent_start", origin, top: "" });
+      reply = await ask().catch(async (error: unknown) => {
+        // The first time in this browser. One frame asks, for one tab.
+        if (failed(error).code !== "CheckNeeded" || this.confirming) throw error;
+        this.confirming = true;
+        try {
+          await this.world.confirm();
+        } finally {
+          this.confirming = false;
+        }
+        return ask();
+      });
     } catch {
       return false;
     }

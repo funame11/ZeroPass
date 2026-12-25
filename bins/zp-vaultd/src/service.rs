@@ -354,9 +354,10 @@ impl Service {
         agents.code_for(vault, request)
     }
 
-    /// Whether the sign-in request `id` waits for an answer that may be an
-    /// approval (`docs/spec/broker.md` §6.2): only then is the user verified.
-    pub(crate) fn agent_may_approve(&self, id: &[u8]) -> Result<bool, proto::Error> {
+    /// The site of the sign-in request `id`, if it waits for an answer that
+    /// may be an approval (`docs/spec/broker.md` §6.2): only then is the user
+    /// verified.
+    pub(crate) fn agent_may_approve(&self, id: &[u8]) -> Result<Option<String>, proto::Error> {
         let mut state = self.state();
         let (vault, agents) = self.vault_and_agents(&mut state)?;
         agents.may_approve(vault, id)
@@ -588,6 +589,8 @@ impl Service {
             sandboxed: zp_sandbox::is_sandboxed(),
             pid: std::process::id(),
             agent_approver,
+            // Told by the front, who asks the user.
+            bridge_waits: false,
         })
     }
 

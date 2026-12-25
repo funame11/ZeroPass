@@ -616,10 +616,7 @@ pub(crate) mod tests {
 
     fn ui() -> Peer {
         Peer {
-            process: PeerProcess {
-                pid: None,
-                executable: None,
-            },
+            process: PeerProcess::UNKNOWN,
             role: proto::Role::Ui,
         }
     }
@@ -777,6 +774,16 @@ pub(crate) mod tests {
             refused.to_string().contains("totp and passkey"),
             "{refused}"
         );
+        // And confirmed with the master password, on this device.
+        assert_eq!(
+            revoke(true).unwrap_err().code(),
+            Some(ErrorCode::PasswordNeeded)
+        );
+        laptop
+            .call(request::Body::Check(proto::Check {
+                master_password: OTHER_PASSWORD.into(),
+            }))
+            .unwrap();
         revoke(true).unwrap();
     }
 
@@ -887,7 +894,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn an_offer_needs_every_domain_and_holds_them_unlocked() {
+    fn an_offer_opens_every_domain_and_holds_them_unlocked() {
         let dir = tempfile::tempdir().unwrap();
         let pc = existing_vault(dir.path());
         let ask = || pc.call(request::Body::PairOffer(proto::PairOffer { hints: vec![] }));
@@ -896,14 +903,9 @@ pub(crate) mod tests {
             domain: Some(Domain::Totp as i32),
         }))
         .unwrap();
-        let error = ask().unwrap_err();
-        assert_eq!(error.code(), Some(ErrorCode::Locked));
-        pc.call(request::Body::Unlock(proto::Unlock {
-            domain: Domain::Totp as i32,
-            master_password: String::new(),
-        }))
-        .unwrap();
+        // The user confirms the offer, which opens the domain for it alone.
         ask().unwrap();
+        assert!(!status(&pc).domains[1].unlocked && status(&pc).domains[2].unlocked);
 
         // While the offer waits, a process of its own holds the keys to hand
         // over; when it has expired, that process is gone, with the keys.

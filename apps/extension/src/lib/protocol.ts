@@ -100,6 +100,14 @@ export interface BridgeError {
   message: string;
 }
 
+/** What went wrong, whatever was thrown. */
+export function failed(error: unknown): BridgeError {
+  if (typeof error === "object" && error !== null && "code" in error) {
+    return error as BridgeError;
+  }
+  return { code: "Internal", message: String(error) };
+}
+
 /** The state of the page that an error code stands for. */
 export function stateOf(code: string): PageState {
   switch (code) {

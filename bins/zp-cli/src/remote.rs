@@ -42,6 +42,18 @@ fn unexpected() -> Box<dyn std::error::Error> {
     "the vault daemon gave an unexpected answer".into()
 }
 
+/// Whether the vault has a domain on this device that the hardware key store
+/// unlocks: then that asks the user to confirm, otherwise the master password.
+fn has_hardware(status: &proto::StatusReply) -> bool {
+    status.domains.iter().any(|state| {
+        state.available
+            && matches!(
+                from_proto(state.domain),
+                Some(DomainId::Totp | DomainId::Passkey)
+            )
+    })
+}
+
 /// A conversation with the vault daemon.
 pub(crate) struct Remote {
     client: Client,
@@ -50,6 +62,9 @@ pub(crate) struct Remote {
     key_agent_for: Option<(PathBuf, KeyStoreChoice)>,
     /// The key agent, once something needed the hardware key store.
     key_agent: Option<KeyAgent>,
+    /// The master password the user typed to unlock, for a confirmation that
+    /// follows at once: they are not asked for it twice in a row.
+    typed: Option<Zeroizing<String>>,
 }
 
 impl Remote {
@@ -84,6 +99,7 @@ impl Remote {
             input: Input::new(),
             key_agent_for: None,
             key_agent: None,
+            typed: None,
         }
     }
 
@@ -117,10 +133,37 @@ impl Remote {
         if domain == DomainId::Password {
             let password = self.input.secret("Master password: ")?;
             unlock.master_password.push_str(&password);
-        } else {
-            self.with_key_agent()?;
+            self.call(request::Body::Unlock(unlock))?;
+            self.typed = Some(password);
+            return Ok(());
         }
+        self.with_key_agent()?;
         self.call(request::Body::Unlock(unlock))?;
+        Ok(())
+    }
+
+    /// Confirms with the master password, on a device without a hardware key
+    /// store, what the daemon does only once the user confirmed it
+    /// (`docs/spec/ipc.md` §17).
+    fn confirm_with_password(&mut self) -> CliResult<()> {
+        let password = match self.typed.take() {
+            Some(password) => password,
+            None => self.input.secret("Master password, to confirm this: ")?,
+        };
+        self.call(request::Body::Check(proto::Check {
+            master_password: password.as_str().to_owned(),
+        }))?;
+        Ok(())
+    }
+
+    /// Gets ready for what the user confirms every time, when the request is
+    /// not made on this connection: the daemon asks through the key agent, or
+    /// has the master password first.
+    pub(crate) fn ready_to_confirm(&mut self) -> CliResult<()> {
+        self.ensure_unlocked(DomainId::Password)?;
+        if !has_hardware(&self.vault_status()?) {
+            self.confirm_with_password()?;
+        }
         Ok(())
     }
 
@@ -169,12 +212,21 @@ impl Remote {
         Ok(())
     }
 
-    /// Makes a request; if the daemon answers that a domain is locked, unlocks
-    /// it and asks again.
+    /// Makes a request; if the daemon answers that a domain is locked, or that
+    /// the user has to confirm the request, does that and asks again.
     fn call_unlocking(&mut self, request: &request::Body) -> CliResult<response::Body> {
-        // Each of the three domains may need unlocking once.
-        for _ in 0..DomainId::ALL.len() {
+        // Each of the three domains may need unlocking once, and the request
+        // confirming.
+        for _ in 0..=DomainId::ALL.len() {
             match self.call(request.clone()) {
+                Err(IpcError::Remote(error))
+                    if error.code == ErrorCode::CheckNeeded as i32 && self.key_agent.is_none() =>
+                {
+                    self.with_key_agent()?;
+                }
+                Err(IpcError::Remote(error)) if error.code == ErrorCode::PasswordNeeded as i32 => {
+                    self.confirm_with_password()?;
+                }
                 Err(IpcError::Remote(error)) if error.code == ErrorCode::Locked as i32 => {
                     let domain = error.domain.and_then(from_proto).ok_or_else(unexpected)?;
                     self.unlock(domain)?;
@@ -715,8 +767,7 @@ impl Remote {
         if file.exists() && !force {
             return Err(format!("{} exists; pass --force to replace it", file.display()).into());
         }
-        // Every item of every domain: each must be open.
-        self.unlock_every_domain()?;
+        self.ensure_unlocked(DomainId::Password)?;
         let passphrase = self.input.secret("Passphrase for the export file: ")?;
         let again = self.input.secret("Repeat the passphrase: ")?;
         if *passphrase != *again {
@@ -801,7 +852,7 @@ impl Remote {
         if self.vault_status()?.has_recovery_kit && !replace {
             return Err("a recovery kit already exists; pass --replace to create a new one and invalidate the old recovery key".into());
         }
-        self.unlock_every_domain()?;
+        self.ensure_unlocked(DomainId::Password)?;
         let request = request::Body::CreateRecoveryKit(proto::CreateRecoveryKit { replace });
         let response::Body::RecoveryKit(kit) = self.call_unlocking(&request)? else {
             return Err(unexpected());
@@ -892,13 +943,7 @@ impl Remote {
     ) -> CliResult<()> {
         let request_id = parse_id(request)?.as_bytes().to_vec();
         let status = self.vault_status()?;
-        let hardware = status.domains.iter().any(|state| {
-            state.available
-                && matches!(
-                    from_proto(state.domain),
-                    Some(DomainId::Totp | DomainId::Passkey)
-                )
-        });
+        let hardware = has_hardware(&status);
         let mut decide = proto::AgentDecide {
             request_id,
             approve,
@@ -991,8 +1036,7 @@ impl Remote {
             )
             .into());
         }
-        // Replacing the keys of a domain takes that domain.
-        self.unlock_every_domain()?;
+        self.ensure_unlocked(DomainId::Password)?;
         let question = format!(
             "Revoke the device \"{}\" ({id})? This cannot be undone. [y/N] ",
             device.name

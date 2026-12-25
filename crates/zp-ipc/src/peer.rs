@@ -30,8 +30,20 @@ const CLIENTS: [(&str, Role); 6] = [
 pub struct PeerProcess {
     /// The process identifier, where the platform reports one.
     pub pid: Option<u32>,
+    /// When the process started, in the platform's own measure: together with
+    /// `pid`, which is used again after a process ends, it names one process.
+    pub started: Option<u64>,
     /// The full path of the executable, where the platform reports one.
     pub executable: Option<PathBuf>,
+}
+
+impl PeerProcess {
+    /// A process nothing is known about.
+    pub const UNKNOWN: Self = Self {
+        pid: None,
+        started: None,
+        executable: None,
+    };
 }
 
 /// An accepted client.
@@ -168,6 +180,7 @@ mod tests {
     fn process(path: &Path) -> PeerProcess {
         PeerProcess {
             pid: Some(1),
+            started: Some(1),
             executable: Some(path.to_path_buf()),
         }
     }
@@ -192,7 +205,7 @@ mod tests {
         assert_eq!(policy.admit(&process(&elsewhere)), None);
         let unknown = PeerProcess {
             pid: Some(1),
-            executable: None,
+            ..PeerProcess::UNKNOWN
         };
         assert_eq!(policy.admit(&unknown), None);
         assert_eq!(
@@ -207,10 +220,7 @@ mod tests {
         let policy = DaemonPolicy::installed_in(&dir);
         assert!(policy.accepts(&process(&dir.join(executable_name(DAEMON_NAME)))));
         assert!(!policy.accepts(&process(&dir.join(executable_name("zp-cli")))));
-        assert!(!policy.accepts(&PeerProcess {
-            pid: None,
-            executable: None
-        }));
+        assert!(!policy.accepts(&PeerProcess::UNKNOWN));
     }
 
     #[cfg(windows)]

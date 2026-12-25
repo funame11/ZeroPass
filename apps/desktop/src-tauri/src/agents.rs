@@ -12,6 +12,7 @@
 //! (Windows Hello, or the master password typed on the approval screen).
 
 use std::collections::HashSet;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, PoisonError};
 use std::thread;
 use std::time::Duration;
@@ -88,6 +89,9 @@ pub(crate) struct Watch {
     raised_for: Mutex<HashSet<String>>,
     /// This device's identifier, once known.
     device: Mutex<Vec<u8>>,
+    /// Whether the browser extension waits for the user to confirm it with
+    /// the master password (`docs/spec/extension.md` §13).
+    browser_waits: AtomicBool,
 }
 
 impl Watch {
@@ -129,17 +133,22 @@ fn ask(state: &AppState) -> Vec<AgentRequest> {
     if !state.daemon.vault().exists() {
         return Vec::new();
     }
-    if state.agents.device().is_empty()
-        && let Ok(response::Body::Status(status)) = state
-            .daemon
-            .call_with(Start::Never, request::Body::Status(proto::Status {}))
-    {
+    let status = state
+        .daemon
+        .call_with(Start::Never, request::Body::Status(proto::Status {}));
+    let mut browser_waits = false;
+    if let Ok(response::Body::Status(status)) = status {
+        browser_waits = status.bridge_waits;
         *state
             .agents
             .device
             .lock()
             .unwrap_or_else(PoisonError::into_inner) = status.device_id;
     }
+    state
+        .agents
+        .browser_waits
+        .store(browser_waits, Ordering::Relaxed);
     let device = state.agents.device();
     match state.daemon.call_with(
         Start::Never,
@@ -178,12 +187,15 @@ pub(crate) fn watch(app: AppHandle) {
     let started = thread::Builder::new()
         .name("agent-requests".to_owned())
         .spawn(move || {
+            let mut browser_waited = false;
             loop {
                 let state = app.state::<AppState>();
                 let requests = ask(&state);
-                if state.agents.keep(requests) {
+                let browser_waits = state.agents.browser_waits.load(Ordering::Relaxed);
+                if state.agents.keep(requests) || (browser_waits && !browser_waited) {
                     raise(&app);
                 }
+                browser_waited = browser_waits;
                 thread::sleep(EVERY);
             }
         });
@@ -193,6 +205,33 @@ pub(crate) fn watch(app: AppHandle) {
             format!("zeropass: cannot watch for sign-in requests: {error}\n").as_bytes(),
         );
     }
+}
+
+/// Whether the browser extension waits for the user to confirm it here.
+#[tauri::command]
+pub(crate) fn browser_waits(state: tauri::State<'_, AppState>) -> bool {
+    state.agents.browser_waits.load(Ordering::Relaxed)
+}
+
+/// The user's answer for the browser extension: with the master password it
+/// may use the logins, without one it may not.
+#[tauri::command]
+pub(crate) async fn browser_admit(app: AppHandle, password: Option<String>) -> CommandResult<()> {
+    let password = password.map(Zeroizing::new);
+    blocking(app, move |state| {
+        state
+            .daemon
+            .call(request::Body::BridgeAdmit(proto::BridgeAdmit {
+                admit: password.is_some(),
+                master_password: password
+                    .as_ref()
+                    .map(|password| password.as_str().to_owned())
+                    .unwrap_or_default(),
+            }))?;
+        state.agents.browser_waits.store(false, Ordering::Relaxed);
+        Ok(())
+    })
+    .await
 }
 
 /// The application ends: what waits for an answer here is denied, as the

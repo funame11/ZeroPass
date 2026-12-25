@@ -11,13 +11,17 @@ use zp_ipc::proto::ErrorCode;
 #[derive(Deserialize)]
 pub(crate) struct Envelope {
     pub(crate) id: u64,
+    /// The token the user confirmed for this browser, base64url, if the
+    /// extension has one (`docs/spec/extension.md` §13).
+    #[serde(default)]
+    pub(crate) token: Secret,
     #[serde(flatten)]
     pub(crate) request: Request,
 }
 
 /// A secret in a request (a password the user typed): wiped when dropped,
 /// never printed.
-#[derive(Deserialize, PartialEq, Eq)]
+#[derive(Deserialize, PartialEq, Eq, Default)]
 #[serde(transparent)]
 pub(crate) struct Secret(String);
 
@@ -45,6 +49,12 @@ impl core::fmt::Debug for Secret {
 pub(crate) enum Request {
     /// Whether there is a vault, whether it runs, whether it is unlocked.
     Status,
+    /// Has the user confirm that this browser may use the logins.
+    Check {
+        /// What an earlier answer gave to come back with.
+        #[serde(default)]
+        ticket: String,
+    },
     /// The logins that match a page.
     Find {
         origin: String,
@@ -260,6 +270,14 @@ pub(crate) enum Answer {
     PasskeyChoices {
         choices: Vec<PasskeyChoice>,
     },
+    /// The token for this browser, or a ticket: the user is still to confirm
+    /// in the ZeroPass application. Bytes are base64url.
+    Checked {
+        #[serde(serialize_with = "secret", skip_serializing_if = "is_empty")]
+        token: Zeroizing<String>,
+        #[serde(skip_serializing_if = "String::is_empty")]
+        ticket: String,
+    },
     Done {},
 }
 
@@ -303,7 +321,11 @@ impl Failure {
     }
 
     pub(crate) fn is_not_running(&self) -> bool {
-        self.code == "NotRunning"
+        self.is("NotRunning")
+    }
+
+    pub(crate) fn is(&self, code: &str) -> bool {
+        self.code == code
     }
 
     /// The failure a client error stands for: the daemon's own code if it
@@ -382,6 +404,15 @@ mod tests {
             envelope(r#"{"id":1,"type":"status"}"#).request,
             Request::Status
         );
+        let with_token = envelope(r#"{"id":1,"type":"check","token":"q80"}"#);
+        assert_eq!(with_token.token.as_str(), "q80");
+        assert_eq!(
+            with_token.request,
+            Request::Check {
+                ticket: String::new()
+            }
+        );
+        assert!(find.token.as_str().is_empty());
         assert_eq!(
             envelope(r#"{"id":1,"type":"open_app"}"#).request,
             Request::OpenApp

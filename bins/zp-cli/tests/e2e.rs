@@ -398,6 +398,46 @@ fn without_a_hardware_key_store_the_totp_domain_is_unavailable() {
     assert!(stderr.contains("only the totp and passkey"), "{stderr}");
 }
 
+/// An AI agent with a shell, while the vault is open (threat model §5.8): each
+/// command is a program of its own, which the user has not confirmed.
+#[test]
+fn an_open_vault_gives_a_command_no_secret_without_the_user() {
+    let cli = Cli::new();
+    let ok = |args: &[&str], input: &[&str]| {
+        let output = cli.run_with(false, args, input);
+        assert!(output.success, "{args:?} failed: {}", output.stderr);
+        output.stdout
+    };
+    ok(&["init"], &[PASSWORD, PASSWORD]);
+    let add = ["add", "login", "--title", "Bank", "--username", "alice"];
+    let id = added_id(&ok(&add, &[PASSWORD, "hunter2-hunter2"]));
+    // Open: the titles are listed without asking.
+    assert!(ok(&["list"], &[]).contains("Bank"));
+
+    let file = cli.vault.with_extension("zpexport");
+    let export = ["export", file.to_str().unwrap()];
+    let backup = "a passphrase for the export";
+    for (args, input) in [
+        (&["get", &id, "--reveal"][..], &[][..]),
+        (&["get", &id, "--reveal"], &["not the master password"]),
+        (&["delete", &id], &[]),
+        (&["recovery-kit"], &[]),
+        (&export, &[backup, backup]),
+    ] {
+        let output = cli.run_with(false, args, input);
+        assert!(!output.success, "{args:?}: {}", output.stdout);
+        assert!(!output.stdout.contains("hunter2"), "{}", output.stdout);
+    }
+    assert!(!file.exists());
+    // With the user it works, and each command asks anew.
+    assert!(ok(&["get", &id, "--reveal"], &[PASSWORD]).contains("hunter2-hunter2"));
+    assert!(!cli.run_with(false, &["get", &id, "--reveal"], &[]).success);
+    ok(&export, &[backup, backup, PASSWORD]);
+    // Typed to unlock, it is not asked for twice.
+    ok(&["lock"], &[]);
+    ok(&["recovery-kit"], &[PASSWORD]);
+}
+
 #[test]
 fn bad_invocations_fail_cleanly() {
     let cli = Cli::new();

@@ -24,15 +24,73 @@ fn fixture(key_store: KeyStoreChoice) -> Fixture {
 
 fn peer(role: Role) -> Peer {
     Peer {
+        process: PeerProcess::UNKNOWN,
+        role,
+    }
+}
+
+/// A program of its own, by its process number.
+fn program(role: Role, pid: u32, name: &str) -> Peer {
+    Peer {
         process: PeerProcess {
-            pid: None,
-            executable: None,
+            pid: Some(pid),
+            started: Some(u64::from(pid) + 1000),
+            executable: Some(name.into()),
         },
         role,
     }
 }
 
 impl Fixture {
+    /// A vault daemon whose hardware key store is `agent`.
+    fn with_agent(agent: &Arc<crate::port::testing::FakeAgent>) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let port: Arc<dyn crate::port::KeyAgentPort> = agent.clone();
+        Self {
+            front: Front::local(
+                dir.path().join("test.zpvault"),
+                KeyStoreChoice::Platform,
+                Some(port),
+            ),
+            _dir: dir,
+        }
+    }
+
+    fn call_from(&self, peer: &Peer, request: request::Body) -> Reply {
+        match self.front.handle(peer, request) {
+            response::Body::Error(error) => Err(error),
+            reply => Ok(reply),
+        }
+    }
+
+    fn code_from(&self, peer: &Peer, request: request::Body) -> ErrorCode {
+        let error = self.call_from(peer, request).expect_err("an error");
+        ErrorCode::try_from(error.code).unwrap()
+    }
+
+    /// Confirms with the master password, on a device without a key store.
+    fn check(&self) {
+        self.call(check(PASSWORD)).unwrap();
+    }
+
+    /// Has the user confirm the extension; the token of its browser.
+    fn admit_browser(&self, peer: &Peer) -> Vec<u8> {
+        let checked = |ticket: Vec<u8>| match self
+            .call_from(peer, bridge_check(&[], true, &ticket))
+            .unwrap()
+        {
+            response::Body::BridgeChecked(checked) => checked,
+            _ => panic!("not an answer to the check"),
+        };
+        let first = checked(Vec::new());
+        if first.ticket.is_empty() {
+            return first.token.clone();
+        }
+        assert!(self.status().bridge_waits);
+        self.call(bridge_admit(true, PASSWORD)).unwrap();
+        checked(first.ticket.clone()).token.clone()
+    }
+
     fn call_as(&self, role: Role, request: request::Body) -> Reply {
         match self.front.handle(&peer(role), request) {
             response::Body::Error(error) => Err(error),
@@ -115,6 +173,27 @@ fn login(title: &str, password: &str) -> new_item::Content {
         password: password.into(),
         urls: vec!["https://example.com".into()],
         notes: String::new(),
+    })
+}
+
+fn check(password: &str) -> request::Body {
+    request::Body::Check(proto::Check {
+        master_password: password.into(),
+    })
+}
+
+fn bridge_check(token: &[u8], ask: bool, ticket: &[u8]) -> request::Body {
+    request::Body::BridgeCheck(proto::BridgeCheck {
+        token: token.to_vec(),
+        ask,
+        ticket: ticket.to_vec(),
+    })
+}
+
+fn bridge_admit(admit: bool, password: &str) -> request::Body {
+    request::Body::BridgeAdmit(proto::BridgeAdmit {
+        admit,
+        master_password: password.into(),
     })
 }
 
@@ -290,15 +369,12 @@ fn the_recovery_kit_needs_every_domain_and_restores_access() {
     fixture.lock();
     fixture.unlock(D::Password, PASSWORD).unwrap();
     let kit = request::Body::CreateRecoveryKit(proto::CreateRecoveryKit { replace: false });
-    let error = fixture.call(kit.clone()).err().unwrap();
-    assert_eq!(error.code, ErrorCode::Locked as i32);
-    assert_eq!(error.domain, Some(D::Totp as i32));
-    fixture.unlock(D::Totp, "").unwrap();
-    fixture.unlock(D::Passkey, "").unwrap();
+    // The user confirms it, which opens the other domains only for this.
     let recovery_key = match fixture.call(kit.clone()).unwrap() {
         response::Body::RecoveryKit(kit) => kit.recovery_key.clone(),
         _ => panic!("not a kit"),
     };
+    assert!(!fixture.unlocked(D::Totp) && !fixture.unlocked(D::Passkey));
     assert!(fixture.status().has_recovery_kit);
     assert_eq!(fixture.code(kit), ErrorCode::RecoveryKitExists);
 
@@ -322,6 +398,9 @@ fn the_recovery_kit_needs_every_domain_and_restores_access() {
 }
 
 fn make_kit(fixture: &Fixture) -> String {
+    if !fixture.status().domains[1].available {
+        fixture.check();
+    }
     let kit = request::Body::CreateRecoveryKit(proto::CreateRecoveryKit { replace: true });
     match fixture.call(kit).unwrap() {
         response::Body::RecoveryKit(kit) => kit.recovery_key.clone(),
@@ -634,6 +713,7 @@ fn only_a_user_interface_may_do_more_than_ask_for_the_status() {
 fn the_extension_bridge_gets_one_login_of_the_page_at_a_time() {
     let fixture = fixture(KeyStoreChoice::None);
     fixture.create();
+    fixture.admit_browser(&peer(Role::Bridge));
     let bank = fixture.add(login("Bank", "hunter2-hunter2"));
     let other = fixture.add(new_item::Content::Login(proto::Login {
         title: "Other".into(),
@@ -960,6 +1040,7 @@ fn every_one_time_code_through_the_bridge_asks_the_user_again() {
 fn the_bridge_saves_compares_and_updates_logins_of_the_page() {
     let fixture = fixture(KeyStoreChoice::None);
     fixture.create();
+    fixture.admit_browser(&peer(Role::Bridge));
     let compare = |username: &str, password: &str| {
         let request = request::Body::BridgeCompare(proto::BridgeCompare {
             origin: "https://login.example.com".into(),
@@ -1848,6 +1929,7 @@ fn signing_in_for_an_agent_asks_the_user_again_for_the_code() {
         otpauth_uri: "otpauth://totp/Bank:alice?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ".into(),
         login_id: Some(bank),
     }));
+    fixture.admit_browser(&peer(Role::Bridge));
     let example = "https://example.com";
     let prompts = || agent.prompts.load(Ordering::SeqCst);
     let code = |reply: Reply| ErrorCode::try_from(reply.err().unwrap().code).unwrap();
@@ -1924,5 +2006,478 @@ fn signing_in_for_an_agent_asks_the_user_again_for_the_code() {
     assert_eq!(
         code(fixture.call_as(Role::Bridge, totp(&id))),
         ErrorCode::Denied
+    );
+}
+
+// ---------------------------------------------------------------------------
+// The user's check (ADR-0018)
+// ---------------------------------------------------------------------------
+
+fn totp_code(id: &[u8]) -> request::Body {
+    request::Body::TotpCode(proto::TotpCode {
+        item_id: id.to_vec(),
+    })
+}
+
+fn update(id: &[u8]) -> request::Body {
+    request::Body::UpdateItem(proto::UpdateItem {
+        item_id: id.to_vec(),
+        item: Some(proto::NewItem {
+            content: Some(login("Bank", "hunter2-hunter2")),
+        }),
+    })
+}
+
+fn delete(id: &[u8]) -> request::Body {
+    request::Body::DeleteItem(proto::DeleteItem {
+        item_id: id.to_vec(),
+    })
+}
+
+fn export() -> request::Body {
+    request::Body::ExportVault(proto::ExportVault {
+        passphrase: "a passphrase for the export file".into(),
+    })
+}
+
+fn kit() -> request::Body {
+    request::Body::CreateRecoveryKit(proto::CreateRecoveryKit { replace: true })
+}
+
+fn offer() -> request::Body {
+    request::Body::PairOffer(proto::PairOffer { hints: Vec::new() })
+}
+
+/// The attack of A6: `zp-cli` run by something else than the user, while the
+/// vault is open in the application.
+#[test]
+fn an_open_vault_gives_no_secret_to_a_program_the_user_did_not_confirm() {
+    use std::sync::atomic::Ordering;
+
+    let agent = Arc::new(crate::port::testing::FakeAgent::new(5));
+    let fixture = Fixture::with_agent(&agent);
+    fixture.create();
+    let bank = fixture.add(login("Bank", "hunter2-hunter2"));
+    let code = fixture.add(new_item::Content::Totp(proto::NewTotp {
+        otpauth_uri: TOTP_URI.into(),
+        login_id: None,
+    }));
+    let prompts = || agent.prompts.load(Ordering::SeqCst);
+    let cli = program(Role::Ui, 70, "/opt/zp-cli");
+
+    // What holds no secret is free, and so is this: nobody is asked.
+    let before = prompts();
+    for free in [
+        request::Body::Status(proto::Status {}),
+        request::Body::ListItems(proto::ListItems {
+            domain: D::Password as i32,
+            query: String::new(),
+        }),
+        get(&code),
+    ] {
+        fixture.call_from(&cli, free).unwrap();
+    }
+    assert_eq!(prompts(), before);
+
+    // Everything else asks the user, who says no.
+    agent.user_present.store(false, Ordering::SeqCst);
+    for asked in [
+        get(&bank),
+        totp_code(&code),
+        update(&bank),
+        delete(&bank),
+        export(),
+        kit(),
+        offer(),
+    ] {
+        // Turning it down locks the domain it was asked through.
+        agent.user_present.store(true, Ordering::SeqCst);
+        fixture.unlock(D::Totp, "").unwrap();
+        agent.user_present.store(false, Ordering::SeqCst);
+        let before = prompts();
+        let kind = format!("{asked:?}");
+        assert_eq!(
+            fixture.code_from(&cli, asked),
+            ErrorCode::UserCancelled,
+            "{kind}"
+        );
+        assert_eq!(prompts(), before + 1, "{kind}");
+        fixture.front.with_checks(Checks::end_pauses);
+    }
+    let told = fixture.front.notices();
+    assert_eq!(told[0], "The program zp-cli wants to read “Bank”.");
+    assert_eq!(told[3], "The program zp-cli wants to delete “Bank”.");
+    assert_eq!(
+        told[4],
+        "The program zp-cli wants to export your whole vault."
+    );
+    assert_eq!(fixture.list(D::Password, "").len(), 1);
+    // The application goes on without being asked.
+    let before = prompts();
+    fixture.call(get(&bank)).unwrap();
+    assert_eq!(prompts(), before);
+
+    // Yes: this program, for what it reads, until the vault is locked.
+    agent.user_present.store(true, Ordering::SeqCst);
+    fixture.call_from(&cli, get(&bank)).unwrap();
+    fixture.unlock(D::Totp, "").unwrap();
+    let before = prompts();
+    fixture.call_from(&cli, get(&bank)).unwrap();
+    fixture.call_from(&cli, totp_code(&code)).unwrap();
+    fixture.call_from(&cli, update(&bank)).unwrap();
+    assert_eq!(prompts(), before);
+    // Not another run of the same program, whatever number it gets.
+    let mut again = program(Role::Ui, 70, "/opt/zp-cli");
+    again.process.started = Some(1);
+    agent.user_present.store(false, Ordering::SeqCst);
+    for other in [program(Role::Ui, 71, "/opt/zp-cli"), again] {
+        assert_eq!(
+            fixture.code_from(&other, get(&bank)),
+            ErrorCode::UserCancelled
+        );
+        fixture.front.with_checks(Checks::end_pauses);
+    }
+
+    // Locked and opened again by the application: confirmed anew.
+    fixture.lock();
+    fixture.unlock(D::Password, PASSWORD).unwrap();
+    assert_eq!(
+        fixture.code_from(&cli, get(&bank)),
+        ErrorCode::UserCancelled
+    );
+    fixture.front.with_checks(Checks::end_pauses);
+    // Asking to unlock what is open already is no way around it.
+    let unlock = |domain: D, password: &str| {
+        request::Body::Unlock(proto::Unlock {
+            domain: domain as i32,
+            master_password: password.into(),
+        })
+    };
+    assert_eq!(
+        fixture.code_from(&cli, unlock(D::Password, "a guess at the password")),
+        ErrorCode::WrongPassword
+    );
+    assert_eq!(
+        fixture.code_from(&cli, unlock(D::Totp, "")),
+        ErrorCode::UserCancelled
+    );
+    fixture.front.with_checks(Checks::end_pauses);
+    assert_eq!(
+        fixture.code_from(&cli, get(&bank)),
+        ErrorCode::UserCancelled
+    );
+    // Whoever knows the master password needs no other check.
+    fixture
+        .call_from(
+            &cli,
+            request::Body::Unlock(proto::Unlock {
+                domain: D::Password as i32,
+                master_password: PASSWORD.into(),
+            }),
+        )
+        .unwrap();
+    fixture.call_from(&cli, get(&bank)).unwrap();
+}
+
+#[test]
+fn what_takes_the_whole_vault_is_confirmed_every_time() {
+    use std::sync::atomic::Ordering;
+
+    let agent = Arc::new(crate::port::testing::FakeAgent::new(5));
+    let fixture = Fixture::with_agent(&agent);
+    fixture.create();
+    fixture.add(login("Bank", "hunter2-hunter2"));
+    let prompts = || agent.prompts.load(Ordering::SeqCst);
+    // Every domain is open and the program is confirmed: once all the same.
+    for request in [export(), export(), kit(), kit(), offer()] {
+        let before = prompts();
+        fixture.call(request).unwrap();
+        assert_eq!(prompts(), before + 1);
+        assert!(fixture.unlocked(D::Totp) && fixture.unlocked(D::Passkey));
+    }
+    // A dismissed prompt: nothing comes out.
+    agent.user_present.store(false, Ordering::SeqCst);
+    for request in [export(), kit(), offer()] {
+        assert_eq!(fixture.code(request), ErrorCode::UserCancelled);
+    }
+    // Locked, nobody is asked before the master password.
+    fixture.lock();
+    let before = prompts();
+    assert_eq!(fixture.code(export()), ErrorCode::Locked);
+    assert_eq!(prompts(), before);
+}
+
+#[test]
+fn asking_again_until_the_user_gives_in_does_not_work() {
+    use std::sync::atomic::Ordering;
+
+    let agent = Arc::new(crate::port::testing::FakeAgent::new(5));
+    let fixture = Fixture::with_agent(&agent);
+    fixture.create();
+    let bank = fixture.add(login("Bank", "hunter2-hunter2"));
+    let prompts = || agent.prompts.load(Ordering::SeqCst);
+    agent.user_present.store(false, Ordering::SeqCst);
+    let cli = |pid| program(Role::Ui, pid, "/opt/zp-cli");
+    assert_eq!(
+        fixture.code_from(&cli(70), get(&bank)),
+        ErrorCode::UserCancelled
+    );
+    // Not even if the user would give in now, nor for a new process, nor
+    // another way to the same prompt.
+    agent.user_present.store(true, Ordering::SeqCst);
+    let before = prompts();
+    let unlock = request::Body::Unlock(proto::Unlock {
+        domain: D::Totp as i32,
+        master_password: String::new(),
+    });
+    for (pid, request) in [
+        (70, get(&bank)),
+        (71, get(&bank)),
+        (72, export()),
+        (73, unlock),
+    ] {
+        assert_eq!(
+            fixture.code_from(&cli(pid), request),
+            ErrorCode::CheckPaused
+        );
+    }
+    assert_eq!(prompts(), before);
+    // The application the user works with is not held up by it, and the
+    // extension is asked for on its own.
+    fixture.call(export()).unwrap();
+    fixture.admit_browser(&program(Role::Bridge, 80, "/opt/zp-nmh"));
+    fixture.front.with_checks(Checks::end_pauses);
+    fixture.call_from(&cli(70), get(&bank)).unwrap();
+}
+
+#[test]
+fn without_a_key_store_the_master_password_confirms() {
+    let fixture = fixture(KeyStoreChoice::None);
+    fixture.create();
+    let bank = fixture.add(login("Bank", "hunter2-hunter2"));
+    let cli = program(Role::Ui, 70, "/opt/zp-cli");
+    for request in [get(&bank), delete(&bank), export(), kit(), offer()] {
+        assert_eq!(fixture.code_from(&cli, request), ErrorCode::PasswordNeeded);
+    }
+    assert_eq!(
+        fixture.code_from(&cli, check("not the master password")),
+        ErrorCode::WrongPassword
+    );
+    assert_eq!(
+        fixture.code_from(&cli, get(&bank)),
+        ErrorCode::PasswordNeeded
+    );
+    fixture.call_from(&cli, check(PASSWORD)).unwrap();
+    fixture.call_from(&cli, get(&bank)).unwrap();
+    fixture.call_from(&cli, get(&bank)).unwrap();
+    // One thing that is confirmed every time, by this program.
+    let other = program(Role::Ui, 71, "/opt/zp-cli");
+    assert_eq!(
+        fixture.code_from(&other, export()),
+        ErrorCode::PasswordNeeded
+    );
+    fixture.call_from(&cli, export()).unwrap();
+    assert_eq!(fixture.code_from(&cli, export()), ErrorCode::PasswordNeeded);
+    // The application that made the vault is confirmed, but not for this.
+    fixture.call(get(&bank)).unwrap();
+    assert_eq!(fixture.code(export()), ErrorCode::PasswordNeeded);
+
+    // With a key store, the password does not stand in for it.
+    let agent = Arc::new(crate::port::testing::FakeAgent::new(5));
+    let fixture = Fixture::with_agent(&agent);
+    fixture.create();
+    assert_eq!(
+        fixture.code_from(&cli, check(PASSWORD)),
+        ErrorCode::BadRequest
+    );
+}
+
+#[test]
+fn a_client_is_told_to_start_the_key_agent() {
+    let agent = Arc::new(crate::port::testing::FakeAgent::new(5));
+    let made = Fixture::with_agent(&agent);
+    made.create();
+    let bank = made.add(login("Bank", "hunter2-hunter2"));
+    // The same vault, in a daemon no key agent is attached to.
+    let path = made._dir.path().join("test.zpvault");
+    made.lock();
+    let fixture = Fixture {
+        front: Front::local(path, KeyStoreChoice::Platform, None),
+        _dir: tempfile::tempdir().unwrap(),
+    };
+    fixture.unlock(D::Password, PASSWORD).unwrap();
+    fixture.call(get(&bank)).unwrap();
+    let cli = program(Role::Ui, 70, "/opt/zp-cli");
+    for request in [get(&bank), export(), kit(), offer()] {
+        assert_eq!(fixture.code_from(&cli, request), ErrorCode::CheckNeeded);
+    }
+    assert!(fixture.front.notices().is_empty());
+}
+
+/// The attack of A6 through the extension's program: `zp-nmh` started by
+/// something else than the browser, with an origin of its choice.
+#[test]
+fn a_bridge_without_the_token_of_its_browser_gets_no_secret() {
+    use std::sync::atomic::Ordering;
+
+    let agent = Arc::new(crate::port::testing::FakeAgent::new(5));
+    let fixture = Fixture::with_agent(&agent);
+    fixture.create();
+    let bank = fixture.add(login("Bank", "hunter2-hunter2"));
+    let prompts = || agent.prompts.load(Ordering::SeqCst);
+    let origin = "https://example.com";
+    let fill = || {
+        request::Body::BridgeFill(proto::BridgeFill {
+            origin: origin.into(),
+            top_origin: String::new(),
+            item_id: bank.clone(),
+        })
+    };
+    let find = || {
+        request::Body::BridgeFind(proto::BridgeFind {
+            origin: origin.into(),
+            top_origin: String::new(),
+        })
+    };
+    let secret = [
+        fill(),
+        request::Body::BridgeCompare(proto::BridgeCompare {
+            origin: origin.into(),
+            top_origin: String::new(),
+            username: "alice".into(),
+            password: "a guess".into(),
+        }),
+        request::Body::BridgeUpdate(proto::BridgeUpdate {
+            origin: origin.into(),
+            item_id: bank.clone(),
+            password: "the attacker's".into(),
+            top_origin: String::new(),
+        }),
+        request::Body::BridgeAgentStart(proto::BridgeAgentStart {
+            origin: origin.into(),
+            top_origin: String::new(),
+        }),
+    ];
+    let forged = program(Role::Bridge, 80, "/opt/zp-nmh");
+    let before = prompts();
+    fixture.call_from(&forged, find()).unwrap();
+    for request in &secret {
+        assert_eq!(
+            fixture.code_from(&forged, request.clone()),
+            ErrorCode::CheckNeeded
+        );
+    }
+    // A made-up token, without and with asking the user, who says no.
+    assert_eq!(
+        fixture.code_from(&forged, bridge_check(&[7; 32], false, &[])),
+        ErrorCode::CheckNeeded
+    );
+    assert_eq!(prompts(), before);
+    agent.user_present.store(false, Ordering::SeqCst);
+    assert_eq!(
+        fixture.code_from(&forged, bridge_check(&[7; 32], true, &[])),
+        ErrorCode::UserCancelled
+    );
+    assert_eq!(
+        fixture.code_from(&forged, bridge_check(&[], true, &[])),
+        ErrorCode::CheckPaused
+    );
+    agent.user_present.store(true, Ordering::SeqCst);
+    fixture.front.with_checks(Checks::end_pauses);
+
+    // The browser, confirmed: its next process shows the token.
+    let browser = program(Role::Bridge, 81, "/opt/zp-nmh");
+    let token = fixture.admit_browser(&browser);
+    assert_eq!(token.len(), 32);
+    assert!(fixture.front.notices().contains(
+        &"The browser extension wants to use the logins of your vault until you close the browser."
+            .to_owned()
+    ));
+    fixture.call_from(&browser, fill()).unwrap();
+    assert_eq!(fixture.code_from(&forged, fill()), ErrorCode::CheckNeeded);
+    let next = program(Role::Bridge, 82, "/opt/zp-nmh");
+    let before = prompts();
+    fixture
+        .call_from(&next, bridge_check(&token, false, &[]))
+        .unwrap();
+    fixture.call_from(&next, fill()).unwrap();
+    // Locking keeps the token, which gives nothing meanwhile.
+    fixture.lock();
+    assert_eq!(fixture.code_from(&next, fill()), ErrorCode::Locked);
+    fixture.unlock(D::Password, PASSWORD).unwrap();
+    fixture.call_from(&next, fill()).unwrap();
+    assert_eq!(prompts(), before);
+    // It runs out.
+    fixture.front.with_checks(Checks::expire_tokens);
+    assert_eq!(fixture.code_from(&next, fill()), ErrorCode::CheckNeeded);
+    assert_eq!(
+        fixture.code_from(&next, bridge_check(&token, false, &[])),
+        ErrorCode::CheckNeeded
+    );
+    // A program of the user interface is no way around it.
+    assert_eq!(
+        fixture.code_from(
+            &program(Role::Ui, 70, "/opt/zp-cli"),
+            bridge_check(&[], true, &[])
+        ),
+        ErrorCode::Denied
+    );
+    agent.user_present.store(false, Ordering::SeqCst);
+    assert_eq!(
+        fixture.code_from(&program(Role::Ui, 70, "/opt/zp-cli"), fill()),
+        ErrorCode::UserCancelled
+    );
+}
+
+#[test]
+fn without_a_key_store_the_application_admits_the_browser() {
+    let fixture = fixture(KeyStoreChoice::None);
+    fixture.create();
+    let browser = program(Role::Bridge, 80, "/opt/zp-nmh");
+    let other = program(Role::Bridge, 81, "/opt/zp-nmh");
+    let ask = |peer: &Peer, ticket: &[u8]| match fixture
+        .call_from(peer, bridge_check(&[], true, ticket))
+        .unwrap()
+    {
+        response::Body::BridgeChecked(checked) => checked,
+        _ => panic!("not an answer to the check"),
+    };
+    assert_eq!(
+        fixture.code(bridge_admit(true, PASSWORD)),
+        ErrorCode::InvalidInput
+    );
+    let first = ask(&browser, &[]);
+    assert!(first.token.is_empty() && first.ticket.len() == 16);
+    assert!(fixture.status().bridge_waits);
+    // One at a time; and still waiting.
+    assert_eq!(
+        fixture.code_from(&other, bridge_check(&[], true, &[])),
+        ErrorCode::CheckPaused
+    );
+    assert_eq!(ask(&browser, &first.ticket).ticket, first.ticket);
+    assert_eq!(
+        fixture.code(bridge_admit(true, "not the master password")),
+        ErrorCode::WrongPassword
+    );
+    assert!(fixture.status().bridge_waits);
+    fixture.call(bridge_admit(true, PASSWORD)).unwrap();
+    assert!(!fixture.status().bridge_waits);
+    // Only who asked gets the token, once.
+    assert!(ask(&other, &[]).token.is_empty());
+}
+
+#[test]
+fn the_browser_is_turned_down_in_the_application() {
+    let fixture = fixture(KeyStoreChoice::None);
+    fixture.create();
+    let browser = program(Role::Bridge, 80, "/opt/zp-nmh");
+    fixture
+        .call_from(&browser, bridge_check(&[], true, &[]))
+        .unwrap();
+    fixture.call(bridge_admit(false, "")).unwrap();
+    assert!(!fixture.status().bridge_waits);
+    assert_eq!(
+        fixture.code_from(&browser, bridge_check(&[], true, &[])),
+        ErrorCode::CheckPaused
     );
 }

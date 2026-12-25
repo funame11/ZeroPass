@@ -43,12 +43,21 @@ fn kind_name(kind: i32) -> &'static str {
 impl AppState {
     /// Makes a request that may meet a locked hardware-bound domain: that
     /// domain is unlocked with Windows Hello (through the key agent), and the
-    /// request made again — for each such domain the request needs. A locked
-    /// password domain is the page's to handle.
+    /// request made again — for each such domain the request needs. What the
+    /// user has to confirm (`docs/spec/ipc.md` §17) is confirmed the same
+    /// way. A locked password domain, and confirming with the master password
+    /// (`PasswordNeeded`), are the page's to handle.
     pub(crate) fn call_unlocking(&self, request: request::Body) -> CommandResult<response::Body> {
         // The TOTP and the passkey domain may each need unlocking once.
         for _ in 0..2 {
             match self.daemon.call(request.clone()) {
+                // The daemon asks through the key agent. Nothing was done
+                // yet: the request is made anew.
+                Err(error) if error.code() == Some(ErrorCode::CheckNeeded) => {
+                    return Ok(self
+                        .daemon
+                        .call_with_key_agent(Start::IfVaultExists, request)?);
+                }
                 Err(error) if error.code() == Some(ErrorCode::Locked) => {
                     let domain = error
                         .remote()
@@ -71,6 +80,15 @@ impl AppState {
             }
         }
         Ok(self.daemon.call(request)?)
+    }
+
+    /// Confirms with the master password, on a device without a hardware key
+    /// store, what the user is asked to confirm.
+    pub(crate) fn confirm_with_password(&self, password: &str) -> CommandResult<()> {
+        self.daemon.call(request::Body::Check(proto::Check {
+            master_password: password.to_owned(),
+        }))?;
+        Ok(())
     }
 
     /// The state of the vault, from the daemon.
@@ -459,6 +477,14 @@ pub(crate) async fn totp_code(app: AppHandle, id: String) -> CommandResult<Code>
     .await
 }
 
+/// The master password, for what the daemon answered with `PasswordNeeded`:
+/// the page then makes its request again.
+#[tauri::command]
+pub(crate) async fn confirm_password(app: AppHandle, password: String) -> CommandResult<()> {
+    let password = Zeroizing::new(password);
+    blocking(app, move |state| state.confirm_with_password(&password)).await
+}
+
 #[tauri::command]
 pub(crate) fn generate_password(
     options: generator::Options,
@@ -466,9 +492,8 @@ pub(crate) fn generate_password(
     generator::generate(options).map_err(|error| CommandError::client(error.to_string()))
 }
 
-/// Creates the recovery kit and returns the recovery key, once. Every domain
-/// must be unlocked: the hardware-bound ones are unlocked here with Windows
-/// Hello if necessary.
+/// Creates the recovery kit and returns the recovery key, once. The user
+/// confirms it every time (Windows Hello, or the master password).
 #[tauri::command]
 pub(crate) async fn create_recovery_kit(app: AppHandle, replace: bool) -> CommandResult<String> {
     blocking(app, move |state| {
