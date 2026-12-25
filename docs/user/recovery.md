@@ -14,7 +14,7 @@ How the recovery kit works, and what follows from it:
 - The kit lives in the vault file of the device where you made it: the vault's keys, locked with the recovery key. It is not synced to your other devices. **A recovery key opens copies of that device's vault file only, taken after the kit was made.**
 - Making a new kit replaces the old one in that file: the old key no longer opens it. Copies of the file taken before still open with the old key: if you replace a kit because someone may have seen the old key, delete those copies too.
 - Whoever has both the recovery key and a copy of the vault file can open everything in it. Keep the paper offline and apart from your devices and from the copies.
-- **A phone cannot be the device of your recovery kit**: its vault file cannot be copied out (Android's backup is turned off for ZeroPass), so a kit made on the phone has nothing to open. If ZeroPass is only on your phone, you have no backup: add a computer to the vault, and make the kit and the copies there.
+- **A phone cannot be the device of your recovery kit**: its vault file cannot be copied out (Android's backup is turned off for ZeroPass), so a kit made on the phone has nothing to open. A phone cannot add another device to its vault either: **a vault that was created on a phone has no backup yet.** If you have a computer, create the vault there, join it from the phone, and make the kit and the copies on the computer.
 
 ## Back up the vault file
 

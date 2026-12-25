@@ -75,8 +75,6 @@ data class UiState(
     val devices: List<DeviceInfo> = emptyList(),
     /** What the last sync or pairing did. */
     val log: List<String> = emptyList(),
-    /** A recovery key that was just made: shown once. */
-    val recoveryKey: String? = null,
     /** When the last sync ran and what it did, for the Devices tab. */
     val lastSync: String = "",
     val backgroundSync: Boolean = true,
@@ -229,7 +227,8 @@ class VaultModel(application: Application) : AndroidViewModel(application) {
     fun select(tab: Tab) {
         state = state.copy(tab = tab, open = null, draft = null, agents = null)
         when (tab) {
-            Tab.DEVICES -> loadDevices()
+            // The settings say whether other devices hold the vault too.
+            Tab.DEVICES, Tab.SETTINGS -> loadDevices()
             Tab.VAULT -> loadItems()
             else -> {}
         }
@@ -663,24 +662,6 @@ class VaultModel(application: Application) : AndroidViewModel(application) {
     }
 
     // --- Settings -----------------------------------------------------------------
-
-    fun createRecoveryKit(replace: Boolean = false) {
-        run("Making a recovery kit", failed = { error ->
-            if (error.problem != Problem.RECOVERY_KIT_EXISTS || replace) return@run false
-            ask("A recovery kit exists. A new one makes the old recovery key useless.", "Make a new one") { createRecoveryKit(replace = true) }
-            true
-        }) {
-            Prompts.reason = "Make a recovery kit"
-            val client = vault()
-            unlockEveryDomain(client)
-            val key = client.createRecoveryKit(replace)
-            update { it.copy(recoveryKey = key) }
-        }
-    }
-
-    fun forgetRecoveryKey() {
-        state = state.copy(recoveryKey = null)
-    }
 
     fun changeMasterPassword(current: String, new: String, repeated: String) {
         if (new != repeated) {

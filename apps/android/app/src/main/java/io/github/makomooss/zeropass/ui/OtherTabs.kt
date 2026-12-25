@@ -1,6 +1,5 @@
 package io.github.makomooss.zeropass.ui
 
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -179,10 +178,9 @@ fun DevicesTab(model: VaultModel) {
     }
 }
 
-/** The recovery kit, the master password, locking and leaving (docs/spec/android.md §4). */
+/** Backup, the master password, locking and leaving (docs/spec/android.md §4). */
 @Composable
 fun SettingsTab(model: VaultModel) {
-    val context = LocalContext.current
     val state = model.state
     var current by remember { mutableStateOf("") }
     var new by remember { mutableStateOf("") }
@@ -191,24 +189,22 @@ fun SettingsTab(model: VaultModel) {
         Text("Settings", style = MaterialTheme.typography.headlineSmall)
         Button(onClick = model::lock, modifier = Modifier.testTag("lock")) { Text("Lock now") }
 
-        Text("Recovery kit", style = MaterialTheme.typography.titleMedium)
+        // No recovery kit here: it opens copies of this phone's vault file
+        // only, and that file cannot be copied out (docs/spec/crypto.md §8).
+        Text("Backup", style = MaterialTheme.typography.titleMedium)
         Text(
-            if (state.status?.hasRecoveryKit == true) {
-                "This vault has a recovery kit. Making a new one makes the old recovery key useless."
-            } else {
-                "No recovery kit yet. Without one, a forgotten master password cannot be undone."
+            when {
+                // The list is not here yet: this phone is always on it.
+                state.devices.isEmpty() -> "This phone cannot make a backup yet."
+                state.devices.any { it.state == DeviceState.ACTIVE } ->
+                    "This phone cannot make a backup yet. Your other devices are the backup of this vault. On a computer of the vault, also make a recovery kit and a copy of its vault file."
+                else ->
+                    "This vault is on this phone only, and cannot be backed up yet. If you lose the phone or forget the master password, everything in it is gone. Keep another way into the accounts that matter."
             },
+            modifier = Modifier.testTag("backup"),
         )
-        val key = state.recoveryKey
-        if (key == null) {
-            OutlinedButton(onClick = { model.createRecoveryKit() }, modifier = Modifier.testTag("recovery-kit")) { Text("Make a recovery kit") }
-        } else {
-            Text("Write this recovery key down and keep it apart from your devices. It is shown only now.")
-            Text(key, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.titleMedium, modifier = Modifier.testTag("recovery-key"))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TextButton(onClick = { Clipboard.copy(context, key) }) { Text("Copy") }
-                Button(onClick = model::forgetRecoveryKey) { Text("I wrote it down") }
-            }
+        if (state.status?.hasRecoveryKit == true) {
+            Text("A recovery key you made on this phone earlier opens nothing: do not rely on it.")
         }
 
         Text("Master password", style = MaterialTheme.typography.titleMedium)
