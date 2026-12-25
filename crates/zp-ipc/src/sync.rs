@@ -10,9 +10,9 @@ use std::sync::{Mutex, MutexGuard};
 
 use zp_crypto::{ChannelKey, DeviceId, VaultId};
 use zp_sync::{
-    ApplyReport, DeviceRecord, KeyUpdate, Op, OpLog, Registry, Revocation, SyncError,
-    VersionVector, decode_key_updates, decode_ops, decode_registry, decode_vector,
-    encode_key_updates, encode_ops, encode_registry,
+    ApplyReport, DeviceRecord, KeyRecords, Op, OpLog, Registry, Revocation, SyncError,
+    VersionVector, decode_key_records, decode_ops, decode_registry, decode_vector,
+    encode_key_records, encode_ops, encode_registry,
 };
 
 use crate::proto::{self, request, response};
@@ -167,15 +167,15 @@ impl OpLog for RemoteOpLog {
         })
     }
 
-    fn key_updates(&self) -> Result<Vec<KeyUpdate>, Self::Error> {
+    fn key_records(&self) -> Result<KeyRecords, Self::Error> {
         let bytes = self.fetch(request::Body::SyncKeyUpdates(proto::SyncKeyUpdates {}))?;
-        Ok(decode_key_updates(&bytes)?)
+        Ok(decode_key_records(&bytes)?)
     }
 
-    fn merge_key_updates(&mut self, updates: Vec<KeyUpdate>) -> Result<usize, Self::Error> {
+    fn merge_key_records(&mut self, records: KeyRecords) -> Result<usize, Self::Error> {
         let merged = self.hand_in(request::Body::SyncMergeKeyUpdates(
             proto::SyncMergeKeyUpdates {
-                updates: encode_key_updates(&updates),
+                updates: encode_key_records(&records),
             },
         ))?;
         Ok(count(merged.added))

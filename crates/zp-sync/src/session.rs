@@ -28,7 +28,7 @@ use zp_crypto::{DeviceId, SignatureBytes};
 
 use crate::wire::{self, Body, Envelope, Hello, Ops, Progress};
 use crate::{
-    ApplyReport, ChannelPublicKey, KeyUpdate, MAX_KEY_UPDATES, Op, OpLog, SyncError, VersionVector,
+    ApplyReport, ChannelPublicKey, KeyRecords, MAX_KEY_UPDATES, Op, OpLog, SyncError, VersionVector,
 };
 
 /// The version of the session protocol implemented here.
@@ -67,8 +67,9 @@ pub struct SessionReport {
     pub sent: usize,
     /// Whether the registry changed because of what the peer sent.
     pub registry_changed: bool,
-    /// How many key updates the peer sent that were new here.
-    pub key_updates_received: usize,
+    /// How many key updates the peer sent that were new here, and one more if
+    /// it sent a newer recovery kit.
+    pub key_records_received: usize,
     /// The peer's version vector at the end of the session, once received.
     pub peer_vector: Option<VersionVector>,
 }
@@ -224,15 +225,10 @@ impl Session {
                 }
                 // The peer is who it claims to be and has not been revoked: only
                 // now may it learn the current vault keys.
-                let updates = log.key_updates()?;
+                let mut records = log.key_records()?;
+                records.updates.truncate(MAX_KEY_UPDATES);
                 self.outbox
-                    .push_back(Envelope::encode_body(Body::KeyUpdates(wire::KeyUpdates {
-                        updates: updates
-                            .iter()
-                            .take(MAX_KEY_UPDATES)
-                            .map(Into::into)
-                            .collect(),
-                    }))?);
+                    .push_back(Envelope::encode_body(Body::KeyUpdates((&records).into()))?);
                 self.expect = Expect::Vector;
             }
             (Expect::Vector, Body::Vector(vector)) => {
@@ -274,12 +270,8 @@ impl Session {
                 if message.updates.len() > MAX_KEY_UPDATES {
                     return Err(SyncError::MessageTooLarge.into());
                 }
-                let updates = message
-                    .updates
-                    .into_iter()
-                    .map(KeyUpdate::try_from)
-                    .collect::<Result<Vec<_>, _>>()?;
-                self.report.key_updates_received += log.merge_key_updates(updates)?;
+                let records = KeyRecords::try_from(message)?;
+                self.report.key_records_received += log.merge_key_records(records)?;
                 self.expect = Expect::Ops;
             }
             (Expect::Ops, Body::Ops(ops)) => {
@@ -719,20 +711,64 @@ mod tests {
         let by_1 = logs[1].rotate_key(DomainId::Totp, 2, vec![2; 73]);
 
         let (report_0, report_1) = sync(&mut logs, 0, 1);
-        assert_eq!(report_0.key_updates_received, 1);
-        assert_eq!(report_1.key_updates_received, 1);
+        assert_eq!(report_0.key_records_received, 1);
+        assert_eq!(report_1.key_records_received, 1);
         // Device 2 never meets device 1, and still gets its update.
         let (_, report_2) = sync(&mut logs, 0, 2);
-        assert_eq!(report_2.key_updates_received, 2);
+        assert_eq!(report_2.key_records_received, 2);
         for log in &logs {
             let mut expected = vec![by_0.clone(), by_1.clone()];
             expected.sort();
-            assert_eq!(log.key_updates().unwrap(), expected);
+            assert_eq!(log.key_records().unwrap().updates, expected);
         }
         // Nothing is new the second time.
         let (report_0, report_2) = sync(&mut logs, 0, 2);
-        assert_eq!(report_0.key_updates_received, 0);
-        assert_eq!(report_2.key_updates_received, 0);
+        assert_eq!(report_0.key_records_received, 0);
+        assert_eq!(report_2.key_records_received, 0);
+    }
+
+    #[test]
+    fn the_newest_recovery_kit_reaches_every_device() {
+        let mut logs = devices(3);
+        logs[0].make_kit([1; 16], vec![1; 73]);
+        sync(&mut logs, 0, 1);
+        // Device 1's clock is a year slow; its kit is the newer one all the same.
+        let now = logs[1].now_ms();
+        logs[1].set_now_ms(now - 365 * 24 * 60 * 60 * 1000);
+        let newest = logs[1].make_kit([2; 16], vec![2; 73]);
+
+        // Device 2 has the older kit first, then hears of the newer one.
+        sync(&mut logs, 0, 2);
+        assert_eq!(logs[2].kit().unwrap().kit_id, [1; 16]);
+        let (report_1, report_2) = sync(&mut logs, 1, 2);
+        assert_eq!(report_1.key_records_received, 0);
+        assert_eq!(report_2.key_records_received, 1);
+        sync(&mut logs, 2, 0);
+        for log in &logs {
+            assert_eq!(log.kit(), Some(&newest));
+        }
+    }
+
+    #[test]
+    fn a_forged_recovery_kit_ends_the_session() {
+        let mut logs = devices(2);
+        let mut kit = logs[1].make_kit([1; 16], vec![1; 73]);
+        kit.kit_pk = [9; 32];
+
+        let (a, b) = two(&mut logs, 0, 1);
+        let mut session = Session::start(a, None).unwrap();
+        let mut peer = Session::start(b, None).unwrap();
+        for _ in 0..3 {
+            let message = peer.poll_send(b).unwrap().unwrap();
+            session.receive(a, &message).unwrap();
+        }
+        let forged = Envelope::encode_body(Body::KeyUpdates(wire::KeyUpdates {
+            updates: Vec::new(),
+            kit: Some((&kit).into()),
+        }))
+        .unwrap();
+        assert_eq!(session.receive(a, &forged), Err(SyncError::BadSignature));
+        assert!(a.kit().is_none());
     }
 
     #[test]
@@ -786,10 +822,11 @@ mod tests {
         }
         let forged = Envelope::encode_body(Body::KeyUpdates(wire::KeyUpdates {
             updates: vec![(&update).into()],
+            kit: None,
         }))
         .unwrap();
         assert_eq!(session.receive(a, &forged), Err(SyncError::BadSignature));
-        assert!(a.key_updates().unwrap().is_empty());
+        assert!(a.key_records().unwrap().updates.is_empty());
     }
 
     #[test]

@@ -41,7 +41,7 @@ impl Store {
 
     /// Whether the vault file holds anything of `domain` that another device
     /// wrote: an item or a version of one (deleted or not), or a key update.
-    fn holds_traces_of(&self, domain: DomainId) -> Result<bool, VaultError> {
+    pub(crate) fn holds_traces_of(&self, domain: DomainId) -> Result<bool, VaultError> {
         Ok(self.conn.query_row(
             "SELECT EXISTS (SELECT 1 FROM items WHERE domain = ?1)
                  OR EXISTS (SELECT 1 FROM item_history WHERE domain = ?1)
@@ -253,6 +253,7 @@ impl Vault {
         }
         // Key links do not change what the ring was built from: build it anew.
         let ring = self.store.key_ring(base, base_epoch)?;
+        self.store.note_kit_coverage(&ring)?;
         self.keys.insert(ring, now_ms);
         Ok(true)
     }

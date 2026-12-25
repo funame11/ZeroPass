@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 use zp_crypto::{DeviceId, InsecureSoftwareKeyStore, KdfParams, Password, VaultId};
 use zp_sync::{
-    ApplyReport, DeviceRecord, KeyUpdate, Op, OpLog, Registry, Revocation, SessionReport,
+    ApplyReport, DeviceRecord, KeyRecords, Op, OpLog, Registry, Revocation, SessionReport,
     VersionVector,
 };
 use zp_transport::{
@@ -343,11 +343,11 @@ impl OpLog for SlowRegistry<'_> {
     fn apply(&mut self, ops: Vec<Op>) -> Result<ApplyReport, VaultError> {
         self.0.apply(ops)
     }
-    fn key_updates(&self) -> Result<Vec<KeyUpdate>, VaultError> {
-        self.0.key_updates()
+    fn key_records(&self) -> Result<KeyRecords, VaultError> {
+        self.0.key_records()
     }
-    fn merge_key_updates(&mut self, updates: Vec<KeyUpdate>) -> Result<usize, VaultError> {
-        self.0.merge_key_updates(updates)
+    fn merge_key_records(&mut self, records: KeyRecords) -> Result<usize, VaultError> {
+        self.0.merge_key_records(records)
     }
 }
 

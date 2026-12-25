@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 use zp_crypto::{DeviceId, VaultId};
 use zp_sync::{
-    ApplyReport, DeviceRecord, Hlc, Incoming, KeyUpdate, Op, OpLog, Placement, Registry,
+    ApplyReport, DeviceRecord, Hlc, Incoming, KeyRecords, Op, OpLog, Placement, Registry,
     Revocation, Stamp, SyncError, VersionVector, check_incoming, place,
 };
 
@@ -152,12 +152,12 @@ impl OpLog for Store {
         Ok(report)
     }
 
-    fn key_updates(&self) -> Result<Vec<KeyUpdate>, VaultError> {
-        Store::key_updates(self)
+    fn key_records(&self) -> Result<KeyRecords, VaultError> {
+        Store::key_records(self)
     }
 
-    fn merge_key_updates(&mut self, updates: Vec<KeyUpdate>) -> Result<usize, VaultError> {
-        Store::merge_key_updates(self, updates)
+    fn merge_key_records(&mut self, records: KeyRecords) -> Result<usize, VaultError> {
+        Store::merge_key_records(self, records)
     }
 }
 
@@ -202,11 +202,11 @@ impl OpLog for crate::Vault {
         self.store.apply(ops)
     }
 
-    fn key_updates(&self) -> Result<Vec<KeyUpdate>, VaultError> {
-        Store::key_updates(&self.store)
+    fn key_records(&self) -> Result<KeyRecords, VaultError> {
+        Store::key_records(&self.store)
     }
 
-    fn merge_key_updates(&mut self, updates: Vec<KeyUpdate>) -> Result<usize, VaultError> {
-        Store::merge_key_updates(&mut self.store, updates)
+    fn merge_key_records(&mut self, records: KeyRecords) -> Result<usize, VaultError> {
+        Store::merge_key_records(&mut self.store, records)
     }
 }

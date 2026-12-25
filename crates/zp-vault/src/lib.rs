@@ -3,6 +3,7 @@
 //! The on-disk formats are specified in `docs/spec/crypto.md`. This crate must
 //! never gain a networking dependency (see ADR-0004).
 
+pub mod backup;
 mod clock;
 mod device;
 mod domains;
@@ -12,6 +13,7 @@ mod items;
 mod join;
 mod keys;
 mod keyslots;
+mod kit;
 pub mod model;
 mod recovery;
 mod schema;
@@ -26,6 +28,7 @@ pub use error::VaultError;
 pub use items::{HistoryEntry, LeftOut, MAX_ITEM_LEN};
 pub use join::{GrantedKey, JoinIdentity, VaultGrant};
 pub use keys::{KeyRing, KeySource};
+pub use kit::{KitInfo, RecoveryStatus};
 pub use schema::SCHEMA_VERSION;
 pub use store::{Place, Store};
 pub use vault::{

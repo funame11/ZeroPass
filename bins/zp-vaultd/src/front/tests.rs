@@ -516,7 +516,7 @@ fn the_extension_bridge_gets_one_login_of_the_page_at_a_time() {
 fn the_sync_daemon_reads_and_writes_ops_through_the_ipc() {
     use std::sync::Arc;
     use zp_ipc::{Client, ClientPolicy, DaemonPolicy, Endpoint, RemoteOpLog, Server};
-    use zp_sync::OpLog;
+    use zp_sync::{KeyRecords, OpLog};
     use zp_vault::Store;
 
     let dir = tempfile::tempdir().unwrap();
@@ -580,14 +580,14 @@ fn the_sync_daemon_reads_and_writes_ops_through_the_ipc() {
     assert_eq!(ops.len(), 3);
     assert_eq!(remote.ops_after(own, 2, 100).unwrap().len(), 1);
     assert_eq!(remote.ops_after(own, 0, 2).unwrap().len(), 2);
-    assert_eq!(remote.key_updates().unwrap().len(), 0);
+    assert_eq!(remote.key_records().unwrap(), KeyRecords::default());
 
     // Handing in what is already there changes nothing.
     let report = remote.apply(ops.clone()).unwrap();
     assert_eq!((report.applied, report.duplicates), (0, 3));
     let records: Vec<_> = registry.records().cloned().collect();
     assert!(!remote.merge_registry(records, Vec::new()).unwrap());
-    assert_eq!(remote.merge_key_updates(Vec::new()).unwrap(), 0);
+    assert_eq!(remote.merge_key_records(KeyRecords::default()).unwrap(), 0);
 
     // An op that was tampered with is refused, and nothing is stored.
     let mut forged = ops[2].clone();

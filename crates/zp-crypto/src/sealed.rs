@@ -33,6 +33,7 @@ fn message_key(
     shared: &x25519_dalek::SharedSecret,
     ephemeral: &[u8; PUBLIC_KEY_LEN],
     receiver: &[u8; PUBLIC_KEY_LEN],
+    info: &[u8],
 ) -> Result<Zeroizing<[u8; KEY_LEN]>, CryptoError> {
     // An all-zero result means the other side sent a point of small order.
     if !shared.was_contributory() {
@@ -42,13 +43,46 @@ fn message_key(
     salt[..PUBLIC_KEY_LEN].copy_from_slice(ephemeral);
     salt[PUBLIC_KEY_LEN..].copy_from_slice(receiver);
     let mut key = Zeroizing::new([0u8; KEY_LEN]);
-    hkdf_sha256(
-        &salt,
-        shared.as_bytes(),
-        INFO_LOCAL_SEAL,
-        key.as_mut_slice(),
-    )?;
+    hkdf_sha256(&salt, shared.as_bytes(), info, key.as_mut_slice())?;
     Ok(key)
+}
+
+/// Seals `secret` to `receiver` with a fresh ephemeral key. `info` names what
+/// the seal is for: a seal made for one purpose does not open for another.
+pub(crate) fn seal_with(
+    info: &[u8],
+    receiver: &[u8; PUBLIC_KEY_LEN],
+    context: &[u8],
+    secret: &[u8],
+) -> Result<Vec<u8>, CryptoError> {
+    let ephemeral = x25519_dalek::StaticSecret::from(*Zeroizing::new(rng::array()?));
+    let ephemeral_pk = x25519_dalek::PublicKey::from(&ephemeral).to_bytes();
+    let shared = ephemeral.diffie_hellman(&x25519_dalek::PublicKey::from(*receiver));
+    let key = message_key(&shared, &ephemeral_pk, receiver, info)?;
+    let envelope = seal(&key, context, secret)?;
+    let mut sealed = Vec::with_capacity(PUBLIC_KEY_LEN + envelope.len());
+    sealed.extend_from_slice(&ephemeral_pk);
+    sealed.extend_from_slice(&envelope);
+    Ok(sealed)
+}
+
+/// Opens what [`seal_with`] made for the same key pair, `info` and `context`.
+pub(crate) fn open_with(
+    info: &[u8],
+    secret: &x25519_dalek::StaticSecret,
+    public: &[u8; PUBLIC_KEY_LEN],
+    context: &[u8],
+    sealed: &[u8],
+) -> Result<Zeroizing<Vec<u8>>, CryptoError> {
+    let Some((ephemeral, envelope)) = sealed.split_at_checked(PUBLIC_KEY_LEN) else {
+        return Err(CryptoError::MalformedEnvelope);
+    };
+    let ephemeral: [u8; PUBLIC_KEY_LEN] = ephemeral
+        .try_into()
+        .map_err(|_| CryptoError::MalformedEnvelope)?;
+    let shared = secret.diffie_hellman(&x25519_dalek::PublicKey::from(ephemeral));
+    let key = message_key(&shared, &ephemeral, public, info)?;
+    open(&key, context, envelope)
 }
 
 /// Seals `secret` so that only the holder of the [`SealingKey`] behind
@@ -58,15 +92,7 @@ pub fn seal_to(
     context: &[u8],
     secret: &[u8],
 ) -> Result<Vec<u8>, CryptoError> {
-    let ephemeral = x25519_dalek::StaticSecret::from(*Zeroizing::new(rng::array()?));
-    let ephemeral_pk = x25519_dalek::PublicKey::from(&ephemeral).to_bytes();
-    let shared = ephemeral.diffie_hellman(&x25519_dalek::PublicKey::from(*receiver));
-    let key = message_key(&shared, &ephemeral_pk, receiver)?;
-    let envelope = seal(&key, context, secret)?;
-    let mut sealed = Vec::with_capacity(PUBLIC_KEY_LEN + envelope.len());
-    sealed.extend_from_slice(&ephemeral_pk);
-    sealed.extend_from_slice(&envelope);
-    Ok(sealed)
+    seal_with(INFO_LOCAL_SEAL, receiver, context, secret)
 }
 
 /// A key pair that receives sealed secrets. Make one per message, or per
@@ -93,17 +119,7 @@ impl SealingKey {
 
     /// Opens what [`seal_to`] made for this key with the same `context`.
     pub fn open(&self, context: &[u8], sealed: &[u8]) -> Result<Zeroizing<Vec<u8>>, CryptoError> {
-        let Some((ephemeral, envelope)) = sealed.split_at_checked(PUBLIC_KEY_LEN) else {
-            return Err(CryptoError::MalformedEnvelope);
-        };
-        let ephemeral: [u8; PUBLIC_KEY_LEN] = ephemeral
-            .try_into()
-            .map_err(|_| CryptoError::MalformedEnvelope)?;
-        let shared = self
-            .secret
-            .diffie_hellman(&x25519_dalek::PublicKey::from(ephemeral));
-        let key = message_key(&shared, &ephemeral, &self.public)?;
-        open(&key, context, envelope)
+        open_with(INFO_LOCAL_SEAL, &self.secret, &self.public, context, sealed)
     }
 }
 

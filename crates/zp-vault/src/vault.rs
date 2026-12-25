@@ -481,7 +481,8 @@ impl Vault {
             let key = self.keys.get::<D>(self.store.now_ms())?;
             self.store.sign_unsigned(key)?;
         }
-        Ok(())
+        let ring = self.keys.get::<D>(self.store.now_ms())?;
+        self.store.note_kit_coverage(ring)
     }
 
     /// Unlocks the password domain, and only the password domain.

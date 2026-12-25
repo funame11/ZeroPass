@@ -41,6 +41,18 @@ pub enum VaultError {
     /// The recovery key does not belong to this vault.
     #[error("the recovery key does not match this vault")]
     WrongRecoveryKey,
+    /// The recovery kit was made by a device that has been revoked since.
+    #[error("the device that made the recovery kit has been revoked; make a new recovery kit")]
+    RecoveryKitRevoked,
+    /// The file is not a ZeroPass backup.
+    #[error("the file is not a ZeroPass backup")]
+    NotABackup,
+    /// The backup was made by a newer version of ZeroPass.
+    #[error("a newer version of ZeroPass made this backup (format {0}); update ZeroPass first")]
+    UnsupportedBackup(u8),
+    /// The recovery key does not open the backup.
+    #[error("this recovery key does not open this backup, or the file is damaged")]
+    BackupNotOpened,
     /// The master password is too short.
     #[error("the master password must be at least 12 characters long")]
     WeakPassword,

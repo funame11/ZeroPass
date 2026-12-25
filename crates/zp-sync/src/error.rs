@@ -73,6 +73,9 @@ pub enum SyncError {
     /// A key update violates the format rules.
     #[error("malformed key update: {0}")]
     MalformedKeyUpdate(&'static str),
+    /// The record of a recovery kit violates the format rules.
+    #[error("malformed recovery kit: {0}")]
+    MalformedRecoveryKit(&'static str),
     /// An op tries to move an item to another key domain.
     #[error("an op changes the key domain of an existing item")]
     DomainChanged,
