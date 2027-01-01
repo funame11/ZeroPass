@@ -6397,7 +6397,7 @@ dependencies = [
 
 [[package]]
 name = "zeropass-desktop"
-version = "0.0.0"
+version = "0.1.0-beta.1"
 dependencies = [
  "clap",
  "getrandom 0.4.3",
@@ -6463,11 +6463,11 @@ checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
 
 [[package]]
 name = "zp-autostart"
-version = "0.0.0"
+version = "0.1.0-beta.1"
 
 [[package]]
 name = "zp-broker"
-version = "0.0.0"
+version = "0.1.0-beta.1"
 dependencies = [
  "serde_json",
  "tempfile",
@@ -6478,7 +6478,7 @@ dependencies = [
 
 [[package]]
 name = "zp-cli"
-version = "0.0.0"
+version = "0.1.0-beta.1"
 dependencies = [
  "clap",
  "qrcode",
@@ -6498,7 +6498,7 @@ dependencies = [
 
 [[package]]
 name = "zp-client"
-version = "0.0.0"
+version = "0.1.0-beta.1"
 dependencies = [
  "tempfile",
  "thiserror 2.0.21",
@@ -6512,7 +6512,7 @@ dependencies = [
 
 [[package]]
 name = "zp-clipboard"
-version = "0.0.0"
+version = "0.1.0-beta.1"
 dependencies = [
  "arboard",
  "windows",
@@ -6521,7 +6521,7 @@ dependencies = [
 
 [[package]]
 name = "zp-crypto"
-version = "0.0.0"
+version = "0.1.0-beta.1"
 dependencies = [
  "argon2",
  "chacha20poly1305",
@@ -6540,7 +6540,7 @@ dependencies = [
 
 [[package]]
 name = "zp-drive"
-version = "0.0.0"
+version = "0.1.0-beta.1"
 dependencies = [
  "thiserror 2.0.21",
  "zp-crypto",
@@ -6551,7 +6551,7 @@ dependencies = [
 
 [[package]]
 name = "zp-ffi"
-version = "0.0.0"
+version = "0.1.0-beta.1"
 dependencies = [
  "tempfile",
  "thiserror 2.0.21",
@@ -6569,7 +6569,7 @@ dependencies = [
 
 [[package]]
 name = "zp-hwkey"
-version = "0.0.0"
+version = "0.1.0-beta.1"
 dependencies = [
  "subtle",
  "windows",
@@ -6579,7 +6579,7 @@ dependencies = [
 
 [[package]]
 name = "zp-import"
-version = "0.0.0"
+version = "0.1.0-beta.1"
 dependencies = [
  "csv",
  "serde",
@@ -6590,7 +6590,7 @@ dependencies = [
 
 [[package]]
 name = "zp-ipc"
-version = "0.0.0"
+version = "0.1.0-beta.1"
 dependencies = [
  "prost",
  "rustix",
@@ -6605,7 +6605,7 @@ dependencies = [
 
 [[package]]
 name = "zp-keyagent"
-version = "0.0.0"
+version = "0.1.0-beta.1"
 dependencies = [
  "clap",
  "zeroize",
@@ -6617,7 +6617,7 @@ dependencies = [
 
 [[package]]
 name = "zp-nmh"
-version = "0.0.0"
+version = "0.1.0-beta.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -6630,7 +6630,7 @@ dependencies = [
 
 [[package]]
 name = "zp-origin"
-version = "0.0.0"
+version = "0.1.0-beta.1"
 dependencies = [
  "psl",
  "url",
@@ -6638,7 +6638,7 @@ dependencies = [
 
 [[package]]
 name = "zp-pairing"
-version = "0.0.0"
+version = "0.1.0-beta.1"
 dependencies = [
  "proptest",
  "prost",
@@ -6654,7 +6654,7 @@ dependencies = [
 
 [[package]]
 name = "zp-passkey"
-version = "0.0.0"
+version = "0.1.0-beta.1"
 dependencies = [
  "ed25519-dalek",
  "getrandom 0.4.3",
@@ -6670,7 +6670,7 @@ dependencies = [
 
 [[package]]
 name = "zp-sandbox"
-version = "0.0.0"
+version = "0.1.0-beta.1"
 dependencies = [
  "landlock",
  "libc",
@@ -6683,7 +6683,7 @@ dependencies = [
 
 [[package]]
 name = "zp-setup"
-version = "0.0.0"
+version = "0.1.0-beta.1"
 dependencies = [
  "embed-resource",
  "miniz_oxide 0.9.1",
@@ -6692,7 +6692,7 @@ dependencies = [
 
 [[package]]
 name = "zp-sync"
-version = "0.0.0"
+version = "0.1.0-beta.1"
 dependencies = [
  "proptest",
  "prost",
@@ -6703,7 +6703,7 @@ dependencies = [
 
 [[package]]
 name = "zp-syncd"
-version = "0.0.0"
+version = "0.1.0-beta.1"
 dependencies = [
  "clap",
  "tempfile",
@@ -6715,7 +6715,7 @@ dependencies = [
 
 [[package]]
 name = "zp-transport"
-version = "0.0.0"
+version = "0.1.0-beta.1"
 dependencies = [
  "bluer",
  "futures-util",
@@ -6738,7 +6738,7 @@ dependencies = [
 
 [[package]]
 name = "zp-update"
-version = "0.0.0"
+version = "0.1.0-beta.1"
 dependencies = [
  "base64ct",
  "blake2",
@@ -6754,7 +6754,7 @@ dependencies = [
 
 [[package]]
 name = "zp-vault"
-version = "0.0.0"
+version = "0.1.0-beta.1"
 dependencies = [
  "criterion",
  "hmac",
@@ -6772,7 +6772,7 @@ dependencies = [
 
 [[package]]
 name = "zp-vaultd"
-version = "0.0.0"
+version = "0.1.0-beta.1"
 dependencies = [
  "clap",
  "prost",

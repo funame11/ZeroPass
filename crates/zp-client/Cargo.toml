@@ -13,12 +13,12 @@ workspace = true
 
 [dependencies]
 thiserror = "2.0.21"
-zp-drive = { version = "0.0.0", path = "../zp-drive" }
-zp-import = { version = "0.0.0", path = "../zp-import" }
-zp-ipc = { version = "0.0.0", path = "../zp-ipc" }
-zp-pairing = { version = "0.0.0", path = "../zp-pairing" }
-zp-sandbox = { version = "0.0.0", path = "../zp-sandbox" }
-zp-vault = { version = "0.0.0", path = "../zp-vault" }
+zp-drive = { path = "../zp-drive" }
+zp-import = { path = "../zp-import" }
+zp-ipc = { path = "../zp-ipc" }
+zp-pairing = { path = "../zp-pairing" }
+zp-sandbox = { path = "../zp-sandbox" }
+zp-vault = { path = "../zp-vault" }
 
 [dev-dependencies]
 tempfile = "3.27.0"
