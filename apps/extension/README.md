@@ -62,4 +62,4 @@ node e2e/webauthn-io.e2e.mjs --offscreen  # a passkey on https://webauthn.io
 password) field, picks the dummy login from ZeroPass's list and checks the
 fields; it never submits. `--offscreen` runs a browser with a window placed
 out of sight, because several sites refuse headless browsers. Results:
-[`docs/extension-sites.md`](../../docs/extension-sites.md).
+[`docs/project/extension-sites.md`](../../docs/project/extension-sites.md).

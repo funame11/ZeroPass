@@ -1,4 +1,10 @@
-# ZeroPass の設計文書
+# ZeroPass の文書
+
+- **使い方**を知りたいとき: [利用者向けの文書](user/README.md)（英語。導入は[日本語](user/ja/install.md)もある）
+- **ビルド**したいとき: [building.md](building.md)（英語）
+- **変更点**: [CHANGELOG.md](CHANGELOG.md)（英語）
+
+以下は、設計と開発の文書である。
 
 ZeroPass の設計・仕様・判断の記録。実装はこれらに従い、形式を変えるときは先に仕様を改める（`.claude/PLAN.md` §7.1）。2026-12-11（P8-01）に、すべての仕様を実装と突き合わせて版を確定した。
 
@@ -8,17 +14,15 @@ ZeroPass の設計・仕様・判断の記録。実装はこれらに従い、�
 |---|---|---|
 | [threat-model.md](threat-model.md) | 1.7 | 脅威モデル: 守る資産、攻撃者、信頼境界、目標と対策、範囲外、未解決事項、残存リスク |
 | [adr/](adr/README.md) | — | 設計判断の記録（ADR-0001〜） |
-| [audit.md](audit.md) | — | 外部のセキュリティ監査の依頼書（英語）: 範囲、問い、範囲外、未決の事項（P8-02） |
-| [ai-review/](ai-review/README.md) | — | AI によるセキュリティレビュー（外部監査ではない）: 方法、レビュアーへの指示、範囲、プロンプト（P8-02 の前に） |
-| [release.md](release.md) | — | リリースの手順（保守者向け）: 最初の準備、版、タグ、下書きの確かめ方、ストア、セキュリティの修正 |
-| [poc-report.md](poc-report.md) | 1.0 | Phase 1・2 の PoC の結果と G-01 の判断 |
 
 ## 利用者向けの文書（`user/`、英語）
 
 | 文書 | 内容 |
 |---|---|
 | [user/README.md](user/README.md) | 利用者向けの文書の入口 |
-| [user/guide.md](user/guide.md) | ユーザーガイド: インストール、金庫、拡張、端末の追加、Android、AI のためのログイン、更新 |
+| [user/install.md](user/install.md)（[日本語](user/ja/install.md)） | 導入、ダウンロードの確かめ方、更新、アンインストール |
+| [user/guide.md](user/guide.md) | ユーザーガイド: 金庫、拡張、端末の追加、Android、困ったとき |
+| [user/ai-agents.md](user/ai-agents.md) | AI のためのログイン（MCP）: 登録、流れ、AI に触らせないもの |
 | [user/recovery.md](user/recovery.md) | バックアップと復旧の手順 |
 | [user/security.md](user/security.md) | セキュリティの説明（ホワイトペーパー）: 暗号、同期、プロセスの分離、守れないこと |
 | [../SECURITY.md](../SECURITY.md) | 脆弱性の報告の仕方 |
@@ -46,9 +50,16 @@ ZeroPass の設計・仕様・判断の記録。実装はこれらに従い、�
 
 版の付け方: G-01（2026-11-14）で凍結した仕様（crypto・sync・pairing・lan・ble）は、互換性のない変更を形式やプロトコルのバージョンを上げて行う。凍結の後の追加は、各仕様の末尾の改訂履歴にある。ほかの仕様は P8-01 で 1.0 とした。
 
-## 確認の記録
+## 開発の記録と手順（`project/`）
+
+ZeroPass を使うのには要らない。
 
 | 文書 | 内容 |
 |---|---|
-| [bench/phase1.md](bench/phase1.md) | 解錠と一覧の計測（P1-15） |
-| [extension-sites.md](extension-sites.md) | 主要サイトでの拡張の動作確認（P4-05） |
+| [project/release.md](project/release.md) | リリースの手順（保守者向け）: 最初の準備、版、タグ、下書きの確かめ方、ストア、セキュリティの修正 |
+| [project/audit.md](project/audit.md) | 外部のセキュリティ監査の依頼書（英語）: 範囲、問い、範囲外、未決の事項（P8-02） |
+| [project/ai-review/](project/ai-review/README.md) | AI によるセキュリティレビュー（外部監査ではない）: 方法、レビュアーへの指示、範囲、プロンプト（P8-02 の前に） |
+| [project/poc-report.md](project/poc-report.md) | Phase 1・2 の PoC の結果と G-01 の判断 |
+| [project/benchmark.md](project/benchmark.md) | 解錠と一覧の計測（P1-15） |
+| [project/extension-sites.md](project/extension-sites.md) | 主要サイトでの拡張の動作確認（P4-05） |
+| [../.claude/PLAN.md](../.claude/PLAN.md) | 開発計画と進捗 |

@@ -190,7 +190,7 @@ WinHTTP を使う。HTTPS だけで、転送には従うが、HTTPS から HTTP 
 ## 7. 署名の鍵と所有者の手順
 
 - 初めに 1 度: minisign（`winget install jedisct1.minisign`）の `minisign -G -E -p "$env:USERPROFILE\.minisign\minisign.pub" -s "$env:USERPROFILE\.minisign\minisign.key"`（PowerShell）で Ed25519 の鍵を作る（パスワードで暗号化する。minisign 2 は `-E` がないと SLH-DSA の鍵を作るが、`zp-update` は Ed25519 だけを受け入れる。§5.2）。秘密鍵は所有者の PC にだけ置き、パスワードとともにオフラインの控えを持つ。公開鍵（`minisign.pub` の 2 行目）を `bins/zp-update/src/keys.rs` の `PUBLIC_KEY` と README に書く。鍵がない間、`zp-update` は `no-key` を返し、何も知らせない。2026-12-11 に作り、公開鍵（鍵 ID `6986E5707040B376`）を入れた。
-- リリースごと: ワークフローが下書きを作った後、所有者の PC で `scripts/sign-update.ps1 -Tag v<版>` が次を行う。所有者はそれから公開する（`docs/release.md` §4）。
+- リリースごと: ワークフローが下書きを作った後、所有者の PC で `scripts/sign-update.ps1 -Tag v<版>` が次を行う。所有者はそれから公開する（`docs/project/release.md` §4）。
   1. 下書きの `update.json` と `SHA256SUMS` を取ってくる（`gh`）。
   2. `update.json` を見せ、`SHA256SUMS` が挙げるファイルであること、この版のセットアップを、`SHA256SUMS` の SHA-256 と下書きのファイルの大きさで挙げていることを確かめる。
   3. 尋ねてから、minisign で署名する（信頼できるコメントは `ZeroPass <版>`。パスワードは minisign が尋ねる）。

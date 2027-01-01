@@ -1,67 +1,126 @@
-# ZeroPass
-Zero-server, offline-first password &amp; passkey manager. Syncs instantly across devices via local Wi-Fi and Bluetooth — without touching the internet.
+<p align="center">
+  <img src="apps/desktop/src-tauri/icons/128x128.png" alt="" width="96">
+</p>
 
-## Status
+<h1 align="center">ZeroPass</h1>
 
-Under development; not ready for real secrets yet. The plan and progress are in [`.claude/PLAN.md`](.claude/PLAN.md), the design in [`docs/`](docs/).
+<h3 align="center">A password and passkey manager with no server and no account.</h3>
+<p align="center">Your vault stays on your own devices. They sync directly with each other, over your Wi-Fi or Bluetooth.</p>
 
-How to use ZeroPass, back it up and recover it, and how it protects your vault: [`docs/user/`](docs/user/README.md). To report a vulnerability: [`SECURITY.md`](SECURITY.md).
+<p align="center">
+  <a href="#install"><b>Install</b></a> · <a href="#what-it-does">What it does</a> ·
+  <a href="#get-started">Get started</a> · <a href="#security">Security</a> ·
+  <a href="#ai-agents">AI agents</a> · <a href="#help">Help</a>
+</p>
 
-## Installing on Windows
+<p align="center">
+  <a href="https://github.com/funame11/ZeroPass/releases/latest"><img src="https://img.shields.io/github/v/release/funame11/ZeroPass?label=download&color=1d4ed8" alt="Latest release"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-blue" alt="GPL 3.0 license"></a>
+  <a href="#what-you-need"><img src="https://img.shields.io/badge/platform-Windows%2011-8250df" alt="Windows 11"></a>
+  <a href="docs/building.md"><img src="https://img.shields.io/badge/Rust-1.99%2B-d9703c" alt="Rust 1.99+"></a>
+</p>
 
-**[Download the latest release](https://github.com/funame11/ZeroPass/releases/latest)** (Windows 11 on x64; the first beta is still to come) and run `ZeroPass-<version>-windows-x64-setup.exe`. Or, in PowerShell:
+<p align="center"><sub><b>English</b> · <a href="README.ja.md">日本語</a></sub></p>
+
+<p align="center">
+  <img src="docs/media/logins.png" alt="The ZeroPass window: a list of logins, and one of them open with its password hidden" width="760">
+</p>
+
+> **This is a beta.** ZeroPass has not had an external security audit, and its releases are not code-signed yet. Keep another way into the accounts that matter most to you.
+
+## Install
+
+Run this in PowerShell. Windows asks for administrator rights once.
 
 ```powershell
 irm https://github.com/funame11/ZeroPass/releases/latest/download/install-zeropass.ps1 | iex
 ```
 
-which downloads the setup of the latest release, checks that it is the file the release names (and, with the [GitHub CLI](https://cli.github.com) signed in, that this repository built it) and runs it. Either way, Windows asks once for administrator rights: ZeroPass goes to `C:\Program Files\ZeroPass` for every user of the PC and starts at logon for users who have a vault. Then open ZeroPass from the Start menu to create your vault, which is kept in `%LOCALAPPDATA%\ZeroPass\Vault`. The release's zip holds the same files, with the `install.ps1` that the setup runs. Why it is installed this way: [ADR-0008](docs/adr/0008-windows-installation.md), [ADR-0016](docs/adr/0016-setup-and-update-checks.md). Step by step: the [user guide](docs/user/guide.md#install-on-windows).
+Then open **ZeroPass** from the Start menu and create your vault.
 
-The beta is not code-signed yet: Windows SmartScreen may say that it does not know the publisher (**More info**, then **Run anyway**).
+Prefer a file to click? Download the setup (`ZeroPass-<version>-windows-x64-setup.exe`) from the [latest release](https://github.com/funame11/ZeroPass/releases/latest). Windows may say that it does not know the publisher: choose **More info**, then **Run anyway**.
 
-To build and install it yourself:
+[Full install guide](docs/user/install.md) · [Check what you download](#check-what-you-download) · [Build from source](docs/building.md)
+
+### What you need
+
+| | |
+|---|---|
+| **System** | Windows 11 (x64) |
+| **One-time codes and passkeys** | Windows Hello. A PIN is enough |
+| **Filling in websites** | Chrome, Edge or Firefox |
+| **Phone** | An Android app exists, but is not published yet: you have to [build it](apps/android/README.md) |
+
+There is no package for macOS, Linux or iOS.
+
+## What it does
+
+| | |
+|---|---|
+| **Logins and notes** | Opened by your master password. Import from Chrome, Edge, Firefox, Bitwarden or 1Password |
+| **One-time codes and passkeys** | Opened only by Windows Hello. Someone who learns your master password still does not get them |
+| **Browser extension** | Fills in, saves and updates logins, and only on the site each one belongs to |
+| **Sync** | Directly between your devices when they are near each other. Nothing goes over the internet |
+| **Recovery** | A recovery key on paper, and daily backups that only that key opens |
+| **AI agents** | Can ask to be signed in to a site. You approve, and the agent never gets the password |
+
+## Get started
+
+1. **Create your vault.** Choose a master password of at least 12 characters, and confirm with Windows Hello.
+2. **Make a recovery kit**: **Settings > Recovery kit**. Write the key down on paper, then choose a folder for backups. Nobody can reset your password for you.
+3. **Bring your passwords**: **Settings > Import**.
+4. **Add the browser extension.** It is not in the browsers' stores yet, so load it from the installed copy:
+   - **Chrome or Edge**: open `chrome://extensions` or `edge://extensions`, turn on **Developer mode**, choose **Load unpacked** and pick `C:\Program Files\ZeroPass\browser-extension\chrome`.
+   - **Firefox**: see the [user guide](docs/user/guide.md#the-browser-extension). Firefox forgets the extension when it closes.
+5. **Add another device**: **Devices > Add a device**.
+
+The [user guide](docs/user/guide.md) explains each step.
+
+## Security
+
+- **No server, no account.** There is nothing of yours on a machine we control, so nothing there to steal.
+- **Keys stay away from the network.** The program that holds them runs in a sandbox with no network access. The programs that talk to the network or the browser hold no vault keys.
+- **The internet is used for one thing**: asking GitHub whether a newer version is out, at most once in 20 hours. You can turn it off in **Settings > Updates**.
+
+It cannot protect you from everything, such as malware with administrator rights. Read [how ZeroPass protects your vault, and what it cannot do](docs/user/security.md).
+
+Found a vulnerability? Please [report it privately](SECURITY.md).
+
+### Check what you download
+
+The one-line install checks the setup's SHA-256. If the [GitHub CLI](https://cli.github.com) is signed in, it also checks that this repository built it. To check any file of a release yourself:
 
 ```powershell
-# Build the package, its setup and its zip (in target\package)
-powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\package-windows.ps1
-# Install it for every user of this PC (Windows asks for administrator rights)
-.\target\package\ZeroPass-0.0.0-windows-x64-setup.exe
+gh attestation verify <file> --repo funame11/ZeroPass
 ```
 
-## Releases and updates
-
-Releases go to this repository's [Releases](https://github.com/funame11/ZeroPass/releases) page; ZeroPass runs no server. On Windows, ZeroPass checks for a newer release when it opens, at most once in 20 hours (**Settings > Updates** turns this off, or checks now). A separate program that never opens your vault, `zp-update`, reads the update information of the latest release, and ZeroPass offers the new version only if the project's owner signed that information with the key below. **Update** downloads the release's setup, checks it against the signed information and runs it; your vault is kept. You can also update by running the new release's setup, or the line above, again. How it works: [docs/spec/update.md](docs/spec/update.md).
-
-The update information is signed with this [minisign](https://jedisct1.github.io/minisign/) public key (Ed25519, key ID `6986E5707040B376`):
+ZeroPass offers an update only if the project's owner signed its information (`update.json`) with this [minisign](https://jedisct1.github.io/minisign/) key, key ID `6986E5707040B376`:
 
 ```
 RWR2s0BwcOWGab2Q/MgJlrvdRTsyGVu5uQiMi5R9rv0ztLVsi63Rq2t+
 ```
 
-To check a release's update information yourself, download `update.json` and `update.json.minisig` from it and run `minisign -Vm update.json -P RWR2s0BwcOWGab2Q/MgJlrvdRTsyGVu5uQiMi5R9rv0ztLVsi63Rq2t+`.
+Builds are reproducible, so you can also [build the same files yourself and compare](docs/building.md#compare-with-a-release).
 
-Every file of a release can be checked. `gh attestation verify <file> --repo funame11/ZeroPass` shows the workflow run and the commit that built it. The build is reproducible: build the same commit with `scripts\package-windows.ps1` and compare the two packages with `scripts\compare-packages.ps1` (the release's `buildinfo.txt` names the tools it was built with). Why it works this way: [ADR-0015](docs/adr/0015-releases-and-updates.md).
+## AI agents
 
-## Letting an AI agent sign in for you (MCP)
-
-`zp-broker` is an MCP server (standard input and output) through which an AI agent can ask ZeroPass to sign it in to a website with one of your logins. You approve each request on your own device (Windows Hello, or the ZeroPass app on a paired phone). When the agent then opens the site in its browser, the ZeroPass extension signs in there by itself: it opens the sign-in page, fills in the user name and password, sends them and checks that it worked, asking you again before it fills in a one-time code. If signing in fails, it empties the fields first, and does not try again. The agent never receives a password; it gets a tab that is signed in. How it works and what it cannot prevent: [`docs/spec/broker.md`](docs/spec/broker.md).
-
-Register it with your agent, for example Claude Code:
+ZeroPass includes an MCP server, `zp-broker`. Through it, an AI agent can ask to be signed in to a website with one of your logins. Register it with your agent, for example Claude Code:
 
 ```powershell
 claude mcp add zeropass -- "C:\Program Files\ZeroPass\zp-broker.exe"
 ```
 
-or, for clients configured with JSON:
+You approve each request with Windows Hello, and the ZeroPass extension signs in by itself. [Read this first](docs/user/ai-agents.md): an agent that can run JavaScript in the page or read its network traffic could still see what is filled in.
 
-```json
-{ "mcpServers": { "zeropass": { "command": "C:\\Program Files\\ZeroPass\\zp-broker.exe" } } }
-```
+## Help
 
-The browser the agent drives needs the ZeroPass extension. The first sign-in after that browser starts asks you to confirm the browser too. Do not let the agent run JavaScript in its pages, read its network traffic or reach its DevTools: any of these could let it read what ZeroPass fills in. An agent with a shell gets no secret from ZeroPass unless you confirm; to keep it apart for certain, run it as another user of the computer or in a sandbox.
+| Using ZeroPass | How it works |
+|---|---|
+| [Install, update, uninstall](docs/user/install.md) | [Security overview](docs/user/security.md) |
+| [User guide](docs/user/guide.md) | [Build from source](docs/building.md) |
+| [Backup and recovery](docs/user/recovery.md) | [Design documents](docs/README.md) (Japanese) |
+| [When something does not work](docs/user/guide.md#when-something-does-not-work) | [Changelog](docs/CHANGELOG.md) |
 
-Every request is recorded. To see them, and to end one that waits, was approved, or is signing in, open **AI sign-ins** in the desktop application (or **Devices → AI sign-in requests** on a paired phone), or run `zp-cli agent log` and `zp-cli agent revoke <ID>` (`--all` for every open request). Locking the vault ends them too.
+Report a bug or send feedback in [Issues](https://github.com/funame11/ZeroPass/issues). Never attach your vault file, an export or a recovery key.
 
-## License
-
-ZeroPass is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License, version 3, as published by the Free Software Foundation. It is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See [LICENSE](LICENSE) for the full text.
+ZeroPass is free software under the [GNU General Public License, version 3](LICENSE). It comes without any warranty.

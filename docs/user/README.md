@@ -6,7 +6,9 @@ ZeroPass keeps your passwords, one-time codes (TOTP) and passkeys on your own de
 
 | Document | What it covers |
 |---|---|
-| [User guide](guide.md) | Installing ZeroPass on Windows, the vault, the browser extension, more devices, the Android app, letting an AI agent sign in, updating and uninstalling |
+| [Install, update, uninstall](install.md) | Installing ZeroPass on Windows, checking a download, updating and uninstalling ([日本語](ja/install.md)) |
+| [User guide](guide.md) | The vault, the browser extension, more devices, the Android app, and what to do when something does not work |
+| [AI agents](ai-agents.md) | Letting an AI agent sign in to websites for you, and what to keep away from it |
 | [Backup and recovery](recovery.md) | What to keep, and what to do when you forget a master password, lose a device, or reset Windows Hello or your phone's screen lock |
 | [Security](security.md) | How ZeroPass protects your vault, what it cannot protect against, and how to report a vulnerability |
 

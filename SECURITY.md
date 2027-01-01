@@ -12,7 +12,7 @@ Fixes are released as new versions and announced in the release notes and a GitH
 
 ## Supported versions
 
-During the beta, only the latest release receives fixes. ZeroPass never updates itself: see [the user guide](docs/user/guide.md#update).
+During the beta, only the latest release receives fixes. ZeroPass never updates itself: see [how to update](docs/user/install.md#update).
 
 ## Scope
 

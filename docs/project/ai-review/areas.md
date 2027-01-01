@@ -5,13 +5,13 @@
 - **領域（A〜G）**: 大きなモデル向け。設計と実装を、仕様と突き合わせて見る。
 - **単位（Q1〜Q12）**: 小さなモデル向け。数千行のコードの中から、[§3](#3-単位の共通チェックリスト) のチェックリストの種類の誤りを探す。
 
-どの範囲でも、[脅威モデル](../threat-model.md)の §7（防御範囲外）は指摘せず、§8・§9 は説明より悪いときだけ書きます（brief.md §3）。各範囲の「既知」も同じです。
+どの範囲でも、[脅威モデル](../../threat-model.md)の §7（防御範囲外）は指摘せず、§8・§9 は説明より悪いときだけ書きます（brief.md §3）。各範囲の「既知」も同じです。
 
 ## 1. 領域
 
 ### A. 暗号の設計
 
-- **読むもの**: [crypto.md](../spec/crypto.md)、[sync.md](../spec/sync.md)、[pairing.md](../spec/pairing.md)、[lan.md](../spec/lan.md)、[ble.md](../spec/ble.md)、[passkey.md](../spec/passkey.md)、[export.md](../spec/export.md)、[update.md](../spec/update.md) §5〜§7、[脅威モデル](../threat-model.md)、ADR 0002・0003・0005・0007・0011・0012・0016。コードは、仕様の意味を確かめるときだけ。
+- **読むもの**: [crypto.md](../../spec/crypto.md)、[sync.md](../../spec/sync.md)、[pairing.md](../../spec/pairing.md)、[lan.md](../../spec/lan.md)、[ble.md](../../spec/ble.md)、[passkey.md](../../spec/passkey.md)、[export.md](../../spec/export.md)、[update.md](../../spec/update.md) §5〜§7、[脅威モデル](../../threat-model.md)、ADR 0002・0003・0005・0007・0011・0012・0016。コードは、仕様の意味を確かめるときだけ。
 - **問い**:
   1. 鍵の階層: パスワード・ワンタイムコード・パスキーの 3 つの独立した金庫鍵、アイテムの版ごとの新しい鍵、AAD の結び付け（crypto.md §4.1）。AAD が防がない行の巻き戻しは、同期の版ベクトルで本当に捕まるか。
   2. マスターパスワード: Argon2id のパラメーターとその調整、金庫を読むときに受け入れる範囲（資源を使い尽くさせる値）。
@@ -40,7 +40,7 @@
 ### C. Windows のローカルの攻撃面
 
 - **コード**: `bins/zp-vaultd`、`bins/zp-keyagent`、`bins/zp-cli`、`bins/zp-autostart`、`crates/zp-ipc`、`crates/zp-client`、`crates/zp-sandbox`、`crates/zp-clipboard`、`apps/desktop`（`src-tauri/src` と `src`）
-- **仕様**: [ipc.md](../spec/ipc.md)、[hardening.md](../spec/hardening.md)、ADR 0004・0006・0007・0008・0009・0014
+- **仕様**: [ipc.md](../../spec/ipc.md)、[hardening.md](../../spec/hardening.md)、ADR 0004・0006・0007・0008・0009・0014
 - **相手**: 同じ利用者の権限で動くマルウェア（T5）。
 - **問い**:
   1. 名前付きパイプ: 作り方（先に作られる乗っ取り、インスタンスの数、セキュリティ記述子）、相手のプロセスの確かめ方（実行ファイルのパス。プロセス ID の再利用、確かめてから使うまでの入れ替え）、サーバー側をクライアントが確かめること。
@@ -54,7 +54,7 @@
 ### D. ブラウザー拡張と AI エージェント
 
 - **コード**: `apps/extension/src`、`bins/zp-nmh`、`crates/zp-origin`、`bins/zp-broker`、それらの要求を受ける `bins/zp-vaultd/src/bridge.rs` と `broker.rs`
-- **仕様**: [extension.md](../spec/extension.md)、[broker.md](../spec/broker.md)、ADR 0013・0014
+- **仕様**: [extension.md](../../spec/extension.md)、[broker.md](../../spec/broker.md)、ADR 0013・0014
 - **相手**: 悪意ある Web サイト（T6）、悪意ある・乗っ取られた AI エージェント（T7）。
 - **問い**:
   1. オリジンの照合: 登録可能ドメイン（Public Suffix List）、IDN と punycode、ポート、スキーム、サブドメイン、iframe、`about:blank`、`data:`。
@@ -80,7 +80,7 @@
 ### F. ビルド・配布・更新
 
 - **コード**: `bins/zp-setup`、`bins/zp-update`、`packaging/windows/`、`scripts/`、`.github/workflows/`、`deny.toml`、`Cargo.toml`、`rust-toolchain.toml`
-- **仕様**: ADR 0015・0016、[update.md](../spec/update.md)、[release.md](../release.md)
+- **仕様**: ADR 0015・0016、[update.md](../../spec/update.md)、[release.md](../release.md)
 - **相手**: サプライチェーンの攻撃者（T8）、開発元（T9）、GitHub のリリースを書き換えられる者、同じ利用者の権限のマルウェア（T5。ダウンロードしたファイルを入れ替える）。
 - **問い**:
   1. `zp-setup`: 組み込んだパッケージの解析と取り出し（パスの走査、大きさの上限、圧縮爆弾）、管理者の権限で自分を起動し直す流れ、取り出す場所（Program Files の下）、インストーラーの実行（PowerShell、モジュールの場所）。
@@ -93,7 +93,7 @@
 ### G. Android
 
 - **コード**: `apps/android`、`crates/zp-ffi`
-- **仕様**: [android.md](../spec/android.md)、ADR-0012
+- **仕様**: [android.md](../../spec/android.md)、ADR-0012
 - **問い**:
   1. 分離した金庫のプロセスとアプリのプロセスの間（Binder で渡すソケット）。アプリのプロセスが乗っ取られたとき、何が得られるか。
   2. 外に公開したコンポーネント（マニフェスト）、インテントの扱い、バックアップ（`allowBackup`）、画面の保護（`FLAG_SECURE`）、ログ。
