@@ -2,7 +2,7 @@
 
 Newest first. Download: [Releases](https://github.com/funame11/ZeroPass/releases).
 
-## 0.1.0-beta.1
+## 0.1.0-beta.1 (2027-01-02)
 
 The first beta, for Windows 11 (x64).
 
