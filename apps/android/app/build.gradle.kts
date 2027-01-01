@@ -15,7 +15,7 @@ android {
         minSdk = 26
         targetSdk = 36
         versionCode = 1
-        versionName = "0.0.0"
+        versionName = "0.1.0-beta.1"
         ndk {
             // The ABIs build-core.sh builds the Rust core for: phones and the
             // emulator.

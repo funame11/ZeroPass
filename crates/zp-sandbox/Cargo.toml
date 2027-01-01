@@ -57,4 +57,4 @@ seccompiler = "0.5.0"
 
 [dev-dependencies]
 tempfile = "3.27.0"
-zp-ipc = { version = "0.0.0", path = "../zp-ipc" }
+zp-ipc = { path = "../zp-ipc" }

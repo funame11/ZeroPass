@@ -16,7 +16,7 @@ workspace = true
 # offline dependency set (ADR-0004), because the vault daemon runs pairing.
 [dependencies]
 thiserror = "2.0.21"
-zp-crypto = { version = "0.0.0", path = "../zp-crypto" }
-zp-pairing = { version = "0.0.0", path = "../zp-pairing" }
-zp-sync = { version = "0.0.0", path = "../zp-sync" }
-zp-vault = { version = "0.0.0", path = "../zp-vault" }
+zp-crypto = { path = "../zp-crypto" }
+zp-pairing = { path = "../zp-pairing" }
+zp-sync = { path = "../zp-sync" }
+zp-vault = { path = "../zp-vault" }

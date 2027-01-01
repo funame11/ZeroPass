@@ -17,7 +17,7 @@ workspace = true
 [dependencies]
 clap = { version = "4.6.7", features = ["derive", "env"] }
 zeroize = "1.9.1"
-zp-crypto = { version = "0.0.0", path = "../../crates/zp-crypto" }
-zp-hwkey = { version = "0.0.0", path = "../../crates/zp-hwkey" }
-zp-ipc = { version = "0.0.0", path = "../../crates/zp-ipc" }
-zp-sandbox = { version = "0.0.0", path = "../../crates/zp-sandbox" }
+zp-crypto = { path = "../../crates/zp-crypto" }
+zp-hwkey = { path = "../../crates/zp-hwkey" }
+zp-ipc = { path = "../../crates/zp-ipc" }
+zp-sandbox = { path = "../../crates/zp-sandbox" }

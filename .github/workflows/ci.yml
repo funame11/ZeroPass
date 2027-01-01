@@ -260,9 +260,13 @@ jobs:
           cache: npm
           cache-dependency-path: apps/desktop/package-lock.json
       - uses: Swatinem/rust-cache@v2
+      # The kept target directory can hold the folder of an earlier version,
+      # which the steps below would take for the package.
       - name: Build the package (unsigned)
         shell: pwsh
-        run: ./scripts/package-windows.ps1
+        run: |
+          if (Test-Path target/package) { Remove-Item target/package -Recurse -Force }
+          ./scripts/package-windows.ps1
       # The comparison of a signed release with a local build leaves out the
       # signatures, and nothing else (ADR-0015).
       - name: Compare a signed copy with the package
