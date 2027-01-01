@@ -10,42 +10,15 @@ This guide is for ZeroPass's first beta. Screens and commands may still change.
 - **Your devices sync directly** with each other when they are on the same local network (the same subnet) or within Bluetooth range. Nothing goes over the internet. The part of ZeroPass that holds your keys runs without network access.
 - **ZeroPass locks by itself**: logins and notes after 5 minutes without use, one-time codes and passkeys after 1 minute.
 
-## What you need
+## Install
 
-- Windows 11 on x64. Windows 10 may work, but has not been tried.
-- Windows Hello for your Windows account, for one-time codes and passkeys. A PIN is enough: Settings > Accounts > Sign-in options. Without it, ZeroPass keeps logins and notes only, until you set it up.
-- For the browser extension: Chrome, Edge or Firefox.
-- For the phone app: Android 8.0 or later, with a screen lock. It is not in Google Play yet ([The Android app](#the-android-app)).
-
-There is no package for Linux or macOS.
-
-## Install on Windows
-
-There are three ways, which install the same files for every user of the PC. Windows asks for administrator rights once. ZeroPass goes to `C:\Program Files\ZeroPass`, where only administrators can change it: ZeroPass trusts its own programs by that place. The installer also adds ZeroPass to the Start menu and the `PATH`, starts it at logon for each user who has a vault, lets the sync daemon accept connections from your local subnet through Windows Firewall, and registers the uninstaller under "Installed apps".
-
-- **The setup**: download `ZeroPass-<version>-windows-x64-setup.exe` from the [latest release](https://github.com/funame11/ZeroPass/releases/latest) and run it. When it is done, it offers to open ZeroPass.
-- **One line**: in PowerShell (not as administrator), run
-
-  ```powershell
-  irm https://github.com/funame11/ZeroPass/releases/latest/download/install-zeropass.ps1 | iex
-  ```
-
-  It downloads the setup of the latest release, checks that it is the file the release names (its SHA-256) and, if the [GitHub CLI](https://cli.github.com) is installed and signed in, that this repository built it, then runs it.
-- **The zip**: download `ZeroPass-<version>-windows-x64.zip`, extract it, and in the extracted folder run
-
-  ```powershell
-  powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1
-  ```
-
-To check a file before you run it, with the GitHub CLI:
+In PowerShell:
 
 ```powershell
-gh attestation verify ZeroPass-<version>-windows-x64-setup.exe --repo funame11/ZeroPass
+irm https://github.com/funame11/ZeroPass/releases/latest/download/install-zeropass.ps1 | iex
 ```
 
-It shows the workflow run and the commit that built the file, and fails if the file was not built there. (Comparing `Get-FileHash` with the release's `SHA256SUMS` only shows that the download is complete, not where it came from.)
-
-Beta releases are not code-signed yet, so Windows may warn about them: SmartScreen says that it does not know the publisher (choose **More info**, then **Run anyway**), and where Smart App Control is on, it may refuse to run them. If the setup fails, it says why; with `--quiet`, it leaves what it wrote in `C:\Program Files\ZeroPass Setup\setup.log`.
+What you need, the other ways to install, updating and uninstalling: [Install, update, uninstall](install.md).
 
 ## Create your vault
 
@@ -116,35 +89,7 @@ The app is not published yet. Developers can build it from source ([apps/android
 
 ## Letting an AI agent sign in for you
 
-`zp-broker` is an MCP server through which an AI agent can ask ZeroPass to sign it in to a website. You approve each request on your own device (Windows Hello, or the app on a paired phone), and the ZeroPass extension in the agent's browser signs in by itself: the agent never receives a password. Register it with your agent, for example Claude Code:
-
-```powershell
-claude mcp add zeropass -- "C:\Program Files\ZeroPass\zp-broker.exe"
-```
-
-The first sign-in after the agent's browser starts asks you to confirm that browser too; the next ones need only your approval.
-
-Do not let the agent run JavaScript in that browser's pages, read its network traffic or reach its DevTools: any of these could let it read what ZeroPass fills in. An agent with a shell gets no secret from ZeroPass unless you confirm, so refuse a question you did not cause; to keep such an agent apart for certain, run it as another user of the computer or in a sandbox. **AI sign-ins** in the desktop application shows every request, and ends one at once if you ask; locking the vault ends them all. The details, and what this cannot prevent: [README](../../README.md#letting-an-ai-agent-sign-in-for-you-mcp) and [broker.md](../spec/broker.md) (in Japanese).
-
-## Update
-
-On Windows, ZeroPass checks for updates when it opens, at most once in 20 hours. When a newer release is out, a box in the window's corner says so. **Update** downloads that release's setup, checks that it is the file named by the release's update information, which the project's owner signs, and runs it. Windows asks for administrator rights; ZeroPass closes while the new version is installed (your vault is kept, and locks), and the setup offers to open the new version. **Not now** hides the box until ZeroPass opens again.
-
-In **Settings > Updates** you can turn the check off, or check now. To check, ZeroPass asks GitHub for the update information of its latest release: GitHub sees your computer's address and the version installed, nothing about your vault. ZeroPass offers only a newer release, and only one whose update information the owner signed. A check that fails (offline, say) shows nothing; **Check now** says why. In a terminal: `zp-update check`, `zp-update install`, `zp-update settings --automatic off`.
-
-If **Check now** says that this build holds no key to check updates with, it cannot tell you of new versions: watch the [releases](https://github.com/funame11/ZeroPass/releases) (on GitHub: **Watch > Custom > Releases**, or the feed `https://github.com/funame11/ZeroPass/releases.atom`). Security fixes are announced there and in the repository's security advisories.
-
-You can always update by installing the new release in any of the ways above: run its setup, run the one line again, or run the new zip's `install.ps1`. Your vault is kept; a running ZeroPass is ended first and locks.
-
-## Uninstall
-
-**Installed apps > ZeroPass > Uninstall**, or:
-
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File "C:\Program Files\ZeroPass\uninstall.ps1"
-```
-
-Your vault is kept in `%LOCALAPPDATA%\ZeroPass\Vault`. To remove it too, delete that folder, after revoking this device from another one if the vault lives on elsewhere.
+ZeroPass includes an MCP server through which an AI agent can ask to be signed in to a website. You approve each request, and the agent never receives a password. How to set it up, and what to keep away from the agent: [Letting an AI agent sign in for you](ai-agents.md).
 
 ## When something does not work
 

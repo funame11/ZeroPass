@@ -36,7 +36,7 @@
 
 ### 4.1 暗号コア（PC）
 
-詳細は [bench/phase1.md](bench/phase1.md)。
+詳細は [benchmark.md](benchmark.md)。
 
 | 項目 | 結果 | 目標 |
 |---|---|---|

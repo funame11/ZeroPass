@@ -106,7 +106,7 @@ BLE ではペリフェラルから接続を始められないので、「`device
 
 ## 7. 性能の見積もり
 
-実測（P2-18、Windows 11 の PC がペリフェラル、Fire HD 10（Android 9）がセントラル。詳細は `docs/poc-report.md` §4）:
+実測（P2-18、Windows 11 の PC がペリフェラル、Fire HD 10（Android 9）がセントラル。詳細は `docs/project/poc-report.md` §4）:
 
 | 項目 | 実測 |
 |---|---|

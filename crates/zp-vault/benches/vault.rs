@@ -6,7 +6,7 @@
 //!
 //! Targets: unlocking with the master password takes under one second with
 //! calibrated Argon2id parameters, and listing 10 000 items takes under 100 ms.
-//! Results are recorded in `docs/bench/phase1.md`.
+//! Results are recorded in `docs/project/benchmark.md`.
 
 #![allow(clippy::unwrap_used, reason = "benchmark setup may panic")]
 

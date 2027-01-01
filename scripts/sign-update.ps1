@@ -5,7 +5,7 @@ Signs the update information of a drafted release with the owner's key
 
 .DESCRIPTION
 For the owner of the project, on their own computer, between the release
-workflow drafting a release and the owner publishing it (docs/release.md,
+workflow drafting a release and the owner publishing it (docs/project/release.md,
 section 4). It
 
 1. downloads update.json and SHA256SUMS from the draft,
@@ -68,11 +68,11 @@ if ($Tag -notmatch '^v(\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?)$') {
 $version = $Matches[1]
 foreach ($tool in 'git', 'gh', 'minisign') {
     if (-not (Get-Command $tool -ErrorAction SilentlyContinue)) {
-        throw "$tool is missing (docs/release.md, section 1)"
+        throw "$tool is missing (docs/project/release.md, section 1)"
     }
 }
 if (-not (Test-Path -LiteralPath $SecretKey -PathType Leaf)) {
-    throw "there is no secret key at $SecretKey (docs/release.md, section 1)"
+    throw "there is no secret key at $SecretKey (docs/project/release.md, section 1)"
 }
 
 # The public key that the versions which will check this release hold.
@@ -162,7 +162,7 @@ try {
     Invoke-Tool 'gh' $upload
     Write-Host "Signed: the release $Tag has update.json.minisig." -ForegroundColor Green
     if ($release.isDraft) {
-        Write-Host 'Publish the release when the rest is ready (docs/release.md, section 4).'
+        Write-Host 'Publish the release when the rest is ready (docs/project/release.md, section 4).'
     }
 } finally {
     Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
