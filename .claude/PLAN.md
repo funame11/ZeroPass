@@ -457,6 +457,10 @@ docs/    threat-model.md  adr/  spec/
   - **確かめていないこと**: 所有者の鍵は 2026-12-11 に作り（minisign 2.0.1、`-E` で Ed25519。鍵 ID `6986E5707040B376`）、公開鍵を `keys.rs` と README に入れた。minisign 2.0.1 の Ed25519 の署名を `zp-update` の検証が受け入れることは、使い捨ての鍵で確かめた。最初の署名したリリースを公開するまで、本物の署名の確かめと、知らせから「Update」で入れ替わる流れ（UAC を含む）は試せない（`docs/project/release.md` §4 の 9）。プロキシの自動構成（PAC）のもとでは試していない。
 - [x] **P8-09** 導入をわかりやすくし、文書を整理する（所有者の依頼、2027-01-02。https://github.com/funame11/Densil のように）
   - **したこと**: README を入口だけの短いページにし（1 行のコマンド、画面の写真、使い始め）、日本語版（`README.ja.md`）を加えた。導入・更新・アンインストールを `docs/user/install.md`（日本語版は `docs/user/ja/install.md`）に、AI のためのログインを `docs/user/ai-agents.md` に、ビルドを `docs/building.md` に分けた。変更点は `docs/CHANGELOG.md`。保守者向けの記録と手順（`release.md`・`audit.md`・`ai-review/`・`poc-report.md`・`benchmark.md`・`extension-sites.md`）を `docs/project/` に移した。インストールの方式（ADR-0008・ADR-0016）は変えていない。
+- [x] **P8-10** デスクトップアプリの見た目と使い勝手、新しいアイコン（所有者の依頼、2027-01-02。3 案のうち案 A「3 列の構成を整える」）
+  - **したこと**: メニューをまとまりごとに分けてアイコンを付け、幅 860px 以下ではアイコンだけにする。ログイン・ノート・ワンタイムコード・パスキー・解錠の画面を組み直し、補助の文字を全部の背景で 4.5:1 以上にした。削除は「…」の中に移し、もう一度尋ねるのは同じ。コピーすると、30 秒で消すことを短く知らせる。Ctrl+N（新規）と Ctrl+L（施錠）。金庫を作った直後に「Finish setup」（復旧キット・バックアップ・取り込み）を出す。AI のログインの承認画面は、サイトを最初に大きく出し、承認すると起きることを箇条書きにした（`broker.md` §6.2。伝える内容、既定の Deny、Escape は変えていない）。「Hide codes」「Hide passkeys」は「Lock codes」「Lock passkeys」に改めた。
+  - **アイコン**: 数字の 0 の中を鍵穴にした。元は `icon.svg`・`icon-small.svg`（32px 以下）で、`make-icons.mjs` がアプリと拡張の画像を作る。拡張がページに出す印も同じ青にした。
+  - **変えていないこと**: 秘密の扱い（パスワードは「Show」のときだけページに渡す、コピーは Rust 側）、CSP、自動施錠。Android アプリ。
 
 ## 5. 主要リスクと対策
 

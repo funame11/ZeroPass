@@ -1,6 +1,7 @@
 <script lang="ts">
   import { api, errorMessage, isCommandError, MIN_MASTER_PASSWORD_CHARS, type Status } from "../api";
   import Join from "../components/Join.svelte";
+  import Logo from "../components/Logo.svelte";
   import Restore from "../components/Restore.svelte";
 
   let {
@@ -70,7 +71,7 @@
   {:else}
   <form class="card panel" onsubmit={create}>
     <div class="head">
-      <div class="logo" aria-hidden="true"></div>
+      <Logo size={48} />
       <h1>Create your vault</h1>
       <p class="muted">
         Your vault stays on this device. Nothing is sent to a server; other
@@ -186,13 +187,6 @@
     flex-direction: column;
     gap: 8px;
     margin-bottom: 4px;
-  }
-
-  .logo {
-    width: 40px;
-    height: 40px;
-    border-radius: 10px;
-    background: linear-gradient(135deg, #1e40af, #0e7490);
   }
 
   .small {

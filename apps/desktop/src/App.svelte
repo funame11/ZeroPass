@@ -239,7 +239,7 @@
     onjoined={() => void refresh()}
   />
 {:else if screen === "unlock"}
-  <Unlock onunlocked={() => void refresh()} />
+  <Unlock {hardware} onunlocked={() => void refresh()} />
 {:else if screen === "vault" && status}
   <Vault {status} {info} onlock={() => void lockAll()} onchanged={() => void refresh()} />
 {/if}

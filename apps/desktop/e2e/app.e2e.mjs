@@ -68,11 +68,17 @@ try {
     await page.getByLabel("Master password", { exact: true }).fill(PASSWORD);
     await page.getByLabel("Repeat the master password").fill(PASSWORD);
     await button("Create vault").click();
-    await page.getByText("This vault has no recovery kit yet.").waitFor();
+    // A new vault begins with the first steps.
+    await page.getByRole("heading", { name: "Make sure you can get it back" }).waitFor();
+    await page.getByRole("button", { name: /^Finish setup/ }).getByText("1 of 4").waitFor();
+    await shot("1-setup");
   });
 
   await step("a recovery kit is made and its key shown once", async () => {
-    await page.getByRole("button", { name: /^Settings/ }).click();
+    // The first step leads to the settings, where the kit is made.
+    await button("Make a recovery kit").click();
+    await page.getByRole("heading", { name: "Settings" }).waitFor();
+    await page.getByText("This vault has no recovery kit yet.").waitFor();
     await button("Make a recovery kit").click();
     recoveryKey = (await page.getByLabel("recovery key").textContent()) ?? "";
     expect(recoveryKey.trim().split("-").length === 11, `recovery key looks wrong: ${recoveryKey}`);
@@ -85,6 +91,7 @@ try {
     await confirmKey(page, button, recoveryKey);
     await page.getByText("The recovery key on your paper is right.").waitFor();
     await page.getByText("This vault has a recovery kit, made on").waitFor();
+    await page.getByRole("button", { name: /^Finish setup/ }).getByText("2 of 4").waitFor();
   });
 
   let generated = "";
@@ -107,11 +114,11 @@ try {
   await step("the password is hidden until shown", async () => {
     expect(
       !(await page.content()).includes(generated),
-      "the password is in the page before Show",
+      "the password is in the page before it is shown",
     );
-    await button("Show").click();
+    await button("Show password").click();
     await page.getByText(generated, { exact: true }).waitFor();
-    await button("Hide").click();
+    await button("Hide password").click();
   });
 
   await step("the password is copied without passing through the page", async () => {
@@ -120,6 +127,7 @@ try {
     // use the clipboard (CI sets the variable; some shells cannot).
     if (process.env.ZEROPASS_TEST_CLIPBOARD === "1") {
       await page.getByRole("button", { name: "Copied" }).waitFor();
+      await page.getByText("Password copied.").waitFor();
     } else {
       await page
         .getByRole("button", { name: "Copied" })
@@ -139,9 +147,9 @@ try {
     await page.getByLabel("Title").fill("Example Bank (main)");
     await button("Save").click();
     await page.getByRole("heading", { name: "Example Bank (main)" }).waitFor();
-    await button("Show").click();
+    await button("Show password").click();
     await page.getByText(generated, { exact: true }).waitFor();
-    await button("Hide").click();
+    await button("Hide password").click();
   });
 
   await step("search narrows the list", async () => {
@@ -171,11 +179,11 @@ try {
     await page.getByRole("button", { name: /^One-time codes/ }).click();
     // Creating the vault and the recovery kit unlocked every domain (one
     // minute for this one): lock it, so that showing the codes unlocks it.
-    const hide = button("Hide codes");
+    const hide = button("Lock codes");
     await hide.or(button("Show one-time codes")).first().waitFor();
     if (await hide.isVisible()) await hide.click();
     await button("Show one-time codes").click();
-    await button("Add").click();
+    await button("Add a code").click();
     await page.getByLabel("Setup key as an otpauth:// address").fill(TOTP_URI);
     await page.getByLabel("Belongs to the login (optional)").selectOption({ label: "Example Bank (main) (alice@example.com)" });
     await page.locator("form.add").getByRole("button", { name: "Add", exact: true }).click();
@@ -188,12 +196,12 @@ try {
 
   await step("passkeys show only after unlocking their domain", async () => {
     await page.getByRole("button", { name: /^Passkeys/ }).click();
-    const hide = button("Hide passkeys");
+    const hide = button("Lock passkeys");
     await hide.or(button("Show passkeys")).first().waitFor();
     if (await hide.isVisible()) await hide.click();
     await button("Show passkeys").click();
     await page.getByText("No passkeys yet.").waitFor();
-    await button("Hide passkeys").click();
+    await button("Lock passkeys").click();
     await button("Show passkeys").waitFor();
   });
 
@@ -225,8 +233,21 @@ try {
     await page.getByRole("button", { name: /^Logins/ }).waitFor();
   });
 
+  await step("the keyboard opens a new login and locks the vault", async () => {
+    await page.keyboard.press("Control+n");
+    await page.getByRole("heading", { name: "New login" }).waitFor();
+    await button("Cancel").click();
+    await page.keyboard.press("Control+l");
+    await page.getByRole("heading", { name: "ZeroPass is locked" }).waitFor();
+    await shot("5-locked");
+    await page.getByLabel("Master password").fill(NEW_PASSWORD);
+    await button("Unlock").click();
+    await page.locator("ul.items").getByText("Mail", { exact: true }).waitFor();
+  });
+
   await step("a login is deleted after asking once more", async () => {
     await page.locator("ul.items").getByText("Mail", { exact: true }).click();
+    await button("More for Mail").click();
     await button("Delete").click();
     await page.getByText("Delete it for good?").waitFor();
     await page.locator(".ask").getByRole("button", { name: "Delete" }).click();

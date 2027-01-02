@@ -29,7 +29,8 @@ try {
     await page.getByLabel("Master password", { exact: true }).fill(PASSWORD_A);
     await page.getByLabel("Repeat the master password").fill(PASSWORD_A);
     await button("Create vault").click();
-    await page.getByRole("button", { name: /^Logins/ }).waitFor();
+    await page.getByRole("heading", { name: "Make sure you can get it back" }).waitFor();
+    await page.getByRole("button", { name: /^Logins/ }).click();
     await page.getByTitle("New login").click();
     await page.getByLabel("Title").fill("Shared login");
     await page.locator("input[type=password]").fill("shared password 1");

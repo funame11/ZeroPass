@@ -152,7 +152,7 @@
     </form>
   </section>
 
-  <Transfer {onchanged} />
+  <div id="settings-import"><Transfer {onchanged} /></div>
 
   <section class="card block">
     <h3>Updates</h3>

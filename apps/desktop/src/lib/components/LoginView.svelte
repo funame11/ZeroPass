@@ -1,7 +1,10 @@
 <script lang="ts">
   import { errorMessage, items, type Details } from "../api";
-  import ConfirmButton from "./ConfirmButton.svelte";
+  import { hostOf } from "../search";
   import CopyButton from "./CopyButton.svelte";
+  import Icon from "./Icon.svelte";
+  import MoreMenu from "./MoreMenu.svelte";
+  import Tile from "./Tile.svelte";
 
   type Login = Extract<Details, { kind: "login" }>;
   let {
@@ -40,53 +43,79 @@
 
 <article class="detail">
   <header>
-    <div class="avatar" aria-hidden="true">{login.title.slice(0, 1).toUpperCase() || "?"}</div>
+    <Tile title={login.title} large />
     <div class="titles">
       <h2>{login.title || "(no title)"}</h2>
-      <p class="muted">Login</p>
+      <p class="muted">{(login.urls[0] && hostOf(login.urls[0])) || "Login"}</p>
     </div>
-    <div class="tools">
-      <button class="button small" onclick={onedit}>Edit</button>
-      <ConfirmButton label="Delete" question="Delete it for good?" onconfirm={ondelete} />
-    </div>
+    <button class="button" onclick={onedit}><Icon name="edit" size={16} />Edit</button>
+    <MoreMenu what={login.title || "this login"} question="Delete it for good?" {ondelete} />
   </header>
 
-  <dl>
-    <dt>User name</dt>
-    <dd>
-      <span class="value">{login.username || "—"}</span>
+  <dl class="rows">
+    <div class="row">
+      <div class="text">
+        <dt>User name</dt>
+        <dd>{login.username || "—"}</dd>
+      </div>
       {#if login.username}
-        <CopyButton id={login.id} field="username" onerror={(message) => (error = message)} />
+        <CopyButton
+          id={login.id}
+          field="username"
+          label="Copy user name"
+          look="icon"
+          onerror={(message) => (error = message)}
+        />
       {/if}
-    </dd>
+    </div>
 
-    <dt>Password</dt>
-    <dd>
+    <div class="row">
+      <div class="text">
+        <dt>Password</dt>
+        {#if login.has_password}
+          <dd class="mono">{password ?? "••••••••••••"}</dd>
+        {:else}
+          <dd class="muted">No password</dd>
+        {/if}
+      </div>
       {#if login.has_password}
-        <span class="value mono">{password ?? "••••••••••••"}</span>
-        <button class="button small" onclick={() => void toggle()}>
-          {password === null ? "Show" : "Hide"}
+        <button
+          class="icon-button"
+          type="button"
+          onclick={() => void toggle()}
+          aria-label={password === null ? "Show password" : "Hide password"}
+          title={password === null ? "Show password, for 30 seconds" : "Hide password"}
+        >
+          <Icon name={password === null ? "eye" : "eye-off"} />
         </button>
-        <CopyButton id={login.id} field="password" onerror={(message) => (error = message)} />
-      {:else}
-        <span class="value muted">No password</span>
+        <CopyButton id={login.id} field="password" look="primary" onerror={(message) => (error = message)} />
       {/if}
-    </dd>
+    </div>
 
     {#if login.urls.length > 0}
-      <dt>Websites</dt>
-      <dd class="urls">
-        {#each login.urls as url (url)}
-          <span class="value mono">{url}</span>
-        {/each}
-      </dd>
+      <div class="row">
+        <div class="text">
+          <dt>{login.urls.length === 1 ? "Website" : "Websites"}</dt>
+          {#each login.urls as url (url)}
+            <dd>{url}</dd>
+          {/each}
+        </div>
+      </div>
     {/if}
 
     {#if login.notes}
-      <dt>Notes</dt>
-      <dd><p class="value notes">{login.notes}</p></dd>
+      <div class="row">
+        <div class="text">
+          <dt>Notes</dt>
+          <dd class="notes">{login.notes}</dd>
+        </div>
+      </div>
     {/if}
   </dl>
+
+  {#if login.urls.length > 0}
+    <p class="muted only"><Icon name="shield" />Filled in only on this site’s own domain, never on a look-alike.</p>
+  {/if}
 
   {#if error}
     <p class="notice error">{error}</p>
@@ -111,65 +140,52 @@
     min-width: 0;
   }
 
-  .titles h2 {
+  .titles h2,
+  .titles p {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
 
-  .tools {
-    display: flex;
-    gap: 6px;
+  .titles h2 {
+    font-size: 20px;
   }
 
-  .avatar {
-    width: 40px;
-    height: 40px;
-    border-radius: 10px;
-    display: grid;
-    place-items: center;
-    background: var(--accent-soft);
-    color: var(--accent);
-    font-weight: 700;
-    font-size: 18px;
-  }
-
-  dl {
+  .rows {
     margin: 0;
-    display: grid;
-    grid-template-columns: 110px 1fr;
-    gap: 14px 16px;
-    align-items: start;
+  }
+
+  .row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 64px;
+    padding: 9px 10px 9px 16px;
+  }
+
+  .text {
+    flex: 1;
+    min-width: 0;
   }
 
   dt {
     color: var(--text-3);
     font-size: 12px;
-    font-weight: 600;
-    padding-top: 6px;
   }
 
   dd {
     margin: 0;
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 8px;
-    min-width: 0;
-  }
-
-  .value {
-    min-width: 0;
+    font-size: 15px;
     overflow-wrap: anywhere;
-  }
-
-  .urls {
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 4px;
   }
 
   .notes {
     white-space: pre-wrap;
+  }
+
+  .only {
+    display: flex;
+    gap: 8px;
+    font-size: 13px;
   }
 </style>

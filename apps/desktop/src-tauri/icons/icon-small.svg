@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <!-- icon.svg for 16 to 32 pixels: a fuller tile, a larger zero and keyhole. -->
+  <rect width="1024" height="1024" rx="224" fill="#1d4ed8"/>
+  <path fill="#fff" fill-rule="evenodd" d="M512 96C310 96 200 264 200 512S310 928 512 928 824 760 824 512 714 96 512 96ZM512 288a122 122 0 0 1 72 220l40 212a16 16 0 0 1-16 19H416a16 16 0 0 1-16-19l40-212a122 122 0 0 1 72-220Z"/>
+</svg>

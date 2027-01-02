@@ -1,7 +1,9 @@
 <script lang="ts">
   import type { Details } from "../api";
-  import ConfirmButton from "./ConfirmButton.svelte";
   import CopyButton from "./CopyButton.svelte";
+  import Icon from "./Icon.svelte";
+  import MoreMenu from "./MoreMenu.svelte";
+  import Tile from "./Tile.svelte";
 
   type Note = Extract<Details, { kind: "note" }>;
   let {
@@ -15,14 +17,15 @@
 
 <article class="detail">
   <header>
+    <Tile title={note.title} large />
     <div class="titles">
       <h2>{note.title || "(no title)"}</h2>
       <p class="muted">Secure note</p>
     </div>
     <div class="tools">
       <CopyButton id={note.id} field="note" label="Copy text" onerror={(message) => (error = message)} />
-      <button class="button small" onclick={onedit}>Edit</button>
-      <ConfirmButton label="Delete" question="Delete it for good?" onconfirm={ondelete} />
+      <button class="button" onclick={onedit}><Icon name="edit" size={16} />Edit</button>
+      <MoreMenu what={note.title || "this note"} question="Delete it for good?" {ondelete} />
     </div>
   </header>
   <pre class="body">{note.body}</pre>
@@ -56,10 +59,10 @@
 
   .body {
     margin: 0;
-    padding: 14px;
+    padding: 16px;
     border: 1px solid var(--border);
-    border-radius: var(--radius);
-    background: var(--surface-2);
+    border-radius: var(--radius-lg);
+    background: var(--surface);
     font-family: inherit;
     white-space: pre-wrap;
     overflow-wrap: anywhere;
