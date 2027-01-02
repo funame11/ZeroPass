@@ -243,6 +243,8 @@ try {
     await page.getByLabel("Master password").fill(NEW_PASSWORD);
     await button("Unlock").click();
     await page.locator("ul.items").getByText("Mail", { exact: true }).waitFor();
+    // No folder for backups yet: the first steps are still offered.
+    await page.getByRole("button", { name: /^Finish setup/ }).getByText("3 of 4").waitFor();
   });
 
   await step("a login is deleted after asking once more", async () => {
@@ -259,6 +261,7 @@ try {
     await button("Choose a folder…").click();
     await page.getByText("Backed up to").waitFor();
     await page.getByText("(nothing changed since)").waitFor();
+    await page.getByRole("button", { name: /^Finish setup/ }).waitFor({ state: "detached" });
     const files = readdirSync(backups);
     expect(files.length === 1 && files[0].endsWith(".zpbackup"), `backups: ${files}`);
     await shot("5-backup");

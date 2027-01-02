@@ -60,7 +60,7 @@
   let search: HTMLInputElement | undefined = $state();
   let recoverable: RecoveryStatus | null = $state(null);
   let advice = $derived(recoverable ? recoveryAdvice(recoverable) : "");
-  /** The vault had no recovery kit when it was opened: the first steps are offered. */
+  /** The setup was not finished when the vault was opened: the first steps are offered. */
   let settingUp = $state(false);
   let steps = $derived(setupSteps(recoverable, all.length));
   let offersSetup = $derived(section === "setup" || (settingUp && stepsDone(steps) < STEP_COUNT));

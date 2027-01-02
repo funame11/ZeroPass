@@ -22,7 +22,12 @@ export function stepsDone(steps: SetupSteps): number {
 
 export const STEP_COUNT = 4;
 
-/** Whether the vault is one whose setup was never finished: it has no kit. */
+/**
+ * Whether the setup of the vault was not finished: it has no kit, or the kit
+ * was made here and no folder for backups was chosen. On the other devices of
+ * the vault a folder is not asked for: one device that makes backups is enough.
+ */
 export function needsSetup(recovery: RecoveryStatus): boolean {
-  return recovery.kit === null && !recovery.earlier_kit;
+  if (recovery.kit === null) return !recovery.earlier_kit;
+  return recovery.kit.usable && recovery.kit.this_device && recovery.backup.folder === null;
 }
