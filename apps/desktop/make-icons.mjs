@@ -26,9 +26,45 @@ async function draw(size) {
 const sizes = [16, 24, 32, 48, 64, 128, 256, 512, 1024];
 const png = new Map();
 for (const size of sizes) png.set(size, await draw(size));
+
+/**
+ * The picture of `size` as an icon holds it below 256 pixels: a bitmap
+ * (bottom row first, BGRA) and an empty mask. Older readers of icons take PNG
+ * only for 256.
+ */
+async function bitmap(size) {
+  const rgba = await page.evaluate(async (source) => {
+    const image = new Image();
+    image.src = source;
+    await image.decode();
+    const canvas = new OffscreenCanvas(image.width, image.height);
+    const context = canvas.getContext("2d");
+    context.drawImage(image, 0, 0);
+    return [...context.getImageData(0, 0, image.width, image.height).data];
+  }, `data:image/png;base64,${png.get(size).toString("base64")}`);
+  const mask = Math.ceil(size / 32) * 4 * size;
+  const out = Buffer.alloc(40 + size * size * 4 + mask);
+  out.writeUInt32LE(40, 0);
+  out.writeInt32LE(size, 4);
+  out.writeInt32LE(size * 2, 8); // the picture and its mask
+  out.writeUInt16LE(1, 12);
+  out.writeUInt16LE(32, 14);
+  for (let y = 0; y < size; y += 1) {
+    for (let x = 0; x < size; x += 1) {
+      const from = ((size - 1 - y) * size + x) * 4;
+      const to = 40 + (y * size + x) * 4;
+      [out[to], out[to + 1], out[to + 2], out[to + 3]] = [rgba[from + 2], rgba[from + 1], rgba[from], rgba[from + 3]];
+    }
+  }
+  return out;
+}
+
+const icoSizes = [16, 24, 32, 48, 64, 256];
+const icoData = new Map();
+for (const size of icoSizes) icoData.set(size, size === 256 ? png.get(size) : await bitmap(size));
 await browser.close();
 
-/** A Windows icon: a directory of PNG pictures. */
+/** A Windows icon: a directory of pictures. */
 function ico(of) {
   const head = Buffer.alloc(6 + 16 * of.length);
   head.writeUInt16LE(1, 2);
@@ -36,7 +72,7 @@ function ico(of) {
   let offset = head.length;
   of.forEach((size, index) => {
     const at = 6 + 16 * index;
-    const data = png.get(size);
+    const data = icoData.get(size);
     head[at] = head[at + 1] = size % 256; // 256 is written as 0
     head.writeUInt16LE(1, at + 4);
     head.writeUInt16LE(32, at + 6);
@@ -44,7 +80,7 @@ function ico(of) {
     head.writeUInt32LE(offset, at + 12);
     offset += data.length;
   });
-  return Buffer.concat([head, ...of.map((size) => png.get(size))]);
+  return Buffer.concat([head, ...of.map((size) => icoData.get(size))]);
 }
 
 /** A macOS icon: PNG pictures, each under the name of its size. */
@@ -65,7 +101,7 @@ function icns(of) {
 writeFileSync(join(icons, "32x32.png"), png.get(32));
 writeFileSync(join(icons, "128x128.png"), png.get(128));
 writeFileSync(join(icons, "icon.png"), png.get(512));
-writeFileSync(join(icons, "icon.ico"), ico([16, 24, 32, 48, 64, 256]));
+writeFileSync(join(icons, "icon.ico"), ico(icoSizes));
 writeFileSync(
   join(icons, "icon.icns"),
   icns([["ic11", 32], ["ic12", 64], ["ic07", 128], ["ic13", 256], ["ic08", 256], ["ic14", 512], ["ic09", 512], ["ic10", 1024]]),

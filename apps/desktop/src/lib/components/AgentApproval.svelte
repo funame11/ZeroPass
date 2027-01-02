@@ -50,7 +50,8 @@
 
   onMount(() => {
     dialog?.showModal();
-    denyButton?.focus();
+    // The site, at the top, stays in view in a small window too.
+    denyButton?.focus({ preventScroll: true });
     const ticker = setInterval(() => (now = Date.now()), 250);
     return () => {
       clearInterval(ticker);
@@ -322,6 +323,42 @@
 
   .deny {
     min-width: 110px;
+  }
+
+  /* The smallest window: everything in view at once, if it fits at all. */
+  @media (max-height: 620px) {
+    .approval {
+      width: min(660px, calc(100% - 24px));
+      max-height: calc(100% - 12px);
+      padding: 14px 18px;
+    }
+
+    .approval[open] {
+      gap: 9px;
+    }
+
+    dl {
+      gap: 4px 16px;
+      padding: 8px 12px;
+    }
+
+    dd .detail {
+      display: inline;
+      margin-left: 6px;
+    }
+
+    h3 {
+      margin-bottom: 4px;
+    }
+
+    ul {
+      gap: 3px;
+      font-size: 13px;
+    }
+
+    .notice {
+      padding-block: 7px;
+    }
   }
 
   .actions {
