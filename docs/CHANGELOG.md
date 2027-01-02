@@ -2,7 +2,9 @@
 
 Newest first. Download: [Releases](https://github.com/funame11/ZeroPass/releases).
 
-## Unreleased
+## 0.1.0-beta.2 (2027-01-02)
+
+A clearer desktop application, and a new icon.
 
 - **A new look** for the desktop application: a side bar in groups with icons, clearer login and code screens, better contrast, and a menu that shrinks in a narrow window.
 - **First steps** after creating a vault: recovery kit, backups and import, one after the other.
