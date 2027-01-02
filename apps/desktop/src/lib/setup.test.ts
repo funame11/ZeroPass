@@ -23,7 +23,13 @@ describe("the first steps of a vault", () => {
     expect(setupSteps({ ...NEW, kit: { ...KIT, usable: false } }, 0).kit).toBe(false);
   });
 
-  it("is asked for only in a vault that never had a kit", () => {
+  it("is asked for until a folder for backups is chosen, where the kit was made", () => {
+    expect(needsSetup({ ...NEW, kit: KIT })).toBe(true);
+    expect(needsSetup({ ...NEW, kit: KIT, backup: { ...NEW.backup, folder: "E:\\" } })).toBe(false);
+    expect(needsSetup({ ...NEW, kit: { ...KIT, this_device: false } })).toBe(false);
+  });
+
+  it("is asked for without a kit, but not instead of the advice about an old one", () => {
     expect(needsSetup(NEW)).toBe(true);
     expect(needsSetup({ ...NEW, earlier_kit: true })).toBe(false);
     expect(needsSetup({ ...NEW, kit: { ...KIT, usable: false } })).toBe(false);
