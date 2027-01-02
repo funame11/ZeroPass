@@ -148,7 +148,7 @@
   let advice = $derived(known ? recoveryAdvice(known) : "");
 </script>
 
-<section class="card block">
+<section class="card block" id="settings-recovery">
   <h3>Recovery kit</h3>
   {#if recoveryKey && asking === null}
     <p class="notice warn">
@@ -231,7 +231,7 @@
   {/if}
 </section>
 
-<section class="card block">
+<section class="card block" id="settings-backups">
   <h3>Backups</h3>
   <p class="muted small">
     A backup is one file with the whole vault, which only the recovery key opens.

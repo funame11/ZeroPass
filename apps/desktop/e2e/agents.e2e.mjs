@@ -21,7 +21,7 @@ import { bin, expect, failed, finish, launch, shot as picture, step } from "./ha
 
 const PASSWORD = "correct horse battery staple";
 const GITHUB_PASSWORD = "github-secret-passphrase";
-const TITLE = "Sign-in request from an AI agent";
+const TITLE = "An AI agent asks to sign in as you";
 /** After a request ends unapproved, the next is refused for 60 seconds. */
 const COOL_DOWN_MS = 60_000;
 
@@ -169,11 +169,14 @@ try {
     await dialog.waitFor();
     const text = await dialog.innerText();
     for (const expected of [
-      "An AI agent asks to sign in to this site as you.",
       "https://github.com",
-      "GitHub · alice",
+      "GitHub",
+      "alice",
       "e2e-agent 1.0",
-      "(the name it gives itself; ZeroPass cannot check it)",
+      "The name it gives itself; ZeroPass cannot check it.",
+      "fills in this login’s user name and password",
+      "If the site asks for a one-time code, ZeroPass asks you again first.",
+      "After signing in, the AI can use your account on this site.",
       "The AI is not given the password.",
       "Approve only if you asked an AI agent to sign in just now.",
     ]) {

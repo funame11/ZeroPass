@@ -21,6 +21,12 @@
   } = $props();
 
   let asking = $state(false);
+  let cancel: HTMLButtonElement | undefined = $state();
+
+  // The button that was pressed is gone: the focus goes to the safe answer.
+  $effect(() => {
+    if (asking) cancel?.focus();
+  });
 </script>
 
 {#if asking}
@@ -36,7 +42,7 @@
         onconfirm();
       }}>{confirmLabel}</button
     >
-    <button class="button ghost" class:small type="button" onclick={() => (asking = false)}>Cancel</button>
+    <button bind:this={cancel} class="button ghost" class:small type="button" onclick={() => (asking = false)}>Cancel</button>
   </span>
 {:else}
   <button class="button" class:small class:danger type="button" {disabled} onclick={() => (asking = true)}>

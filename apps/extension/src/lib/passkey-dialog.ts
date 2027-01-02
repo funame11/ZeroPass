@@ -43,7 +43,7 @@ const STYLE = `
   box-shadow: 0 8px 28px rgb(15 23 42 / 22%);
 }
 .head { display: flex; align-items: center; gap: 6px; font-size: 11px; color: #475569; }
-.logo { width: 12px; height: 12px; border-radius: 3px; background: linear-gradient(135deg, #1e40af, #0e7490); }
+.logo { width: 12px; height: 12px; border-radius: 3px; background: radial-gradient(ellipse 12% 20%, #1d4ed8 90%, transparent), radial-gradient(ellipse 31% 39%, #fff 92%, transparent) #1d4ed8; }
 .title { font-size: 14px; font-weight: 600; }
 .sub { color: #475569; overflow-wrap: anywhere; }
 .actions { display: flex; flex-wrap: wrap; gap: 8px; }

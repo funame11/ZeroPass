@@ -25,7 +25,7 @@ What you need, the other ways to install, updating and uninstalling: [Install, u
 1. Open ZeroPass from the Start menu.
 2. Under **Create your vault**, choose a master password of at least 12 characters. A few unrelated words are easier to remember than a short password. Choose **Create vault**; Windows Hello asks you to confirm, up to twice (once for your one-time codes, once for your passkeys).
 3. If Windows Hello is not set up, ZeroPass says so. Set up a PIN and choose **Create vault** again, or choose **Create without Windows Hello**: you can add one-time codes and passkeys on this PC later (it offers **Set up one-time codes on this PC** once Windows Hello is set up).
-4. Make a recovery kit right away: **Settings > Recovery kit > Make a recovery kit**. Write the recovery key down on paper, choose **I have written it down** and enter the two groups it asks for. Then choose a folder on another drive under **Settings > Backups** ([Backup and recovery](recovery.md)). ZeroPass shows a reminder until a recovery kit exists.
+4. ZeroPass shows the next steps; you find them again under **Finish setup**. Make the recovery kit right away (also under **Settings > Recovery kit**). Write the recovery key down on paper, choose **I have written it down** and enter the two groups it asks for. Then choose a folder on another drive under **Settings > Backups** ([Backup and recovery](recovery.md)). ZeroPass shows a reminder until a recovery kit exists.
 
 To move your passwords in, use **Settings > Import**: exports of Chrome, Edge, Firefox, Bitwarden (JSON or CSV), 1Password (CSV) or ZeroPass. Such files (except ZeroPass's own) hold your passwords in the clear: delete them once the import is done.
 
@@ -33,8 +33,8 @@ The command line can do all of this too: `zp-cli init`, `zp-cli recovery-kit`, `
 
 ## Using the vault
 
-- **Logins**, **Secure notes**, **One-time codes**, **Passkeys** and **Password generator** are in the side bar. **Lock** locks everything at once.
-- **One-time codes**: choose **Show one-time codes** (Windows Hello confirms), and **Add** a code from the site's setup key (an `otpauth://` address; the secret itself is never shown again). **Hide codes** locks them at once.
+- **Logins**, **Secure notes**, **One-time codes**, **Passkeys** and **Password generator** are in the side bar. **Lock** (Ctrl+L) locks everything at once. Ctrl+F searches, Ctrl+N makes a new login or note. Under **…** you find **Delete**.
+- **One-time codes**: choose **Show one-time codes** (Windows Hello confirms), and **Add a code** from the site's setup key (an `otpauth://` address; the secret itself is never shown again). **Lock codes** locks them at once.
 - **Passkeys** lists the passkeys sites made with ZeroPass; Windows Hello confirms before it shows them.
 - **Copying** a password or a code: ZeroPass empties the clipboard 30 seconds later (unless you copied something else meanwhile), and keeps it out of the clipboard history and its cloud sync.
 - **Confirming**: an encrypted export, a new recovery kit, adding a device and revoking one ask you to confirm every time (Windows Hello, or the master password on a PC without it). So does `zp-cli` each time it shows or changes an item, so a script that reads passwords needs you at the keyboard. ZeroPass says which program asks and what for: **choose No if you did not just ask for it.**

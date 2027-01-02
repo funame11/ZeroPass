@@ -2,6 +2,14 @@
 
 Newest first. Download: [Releases](https://github.com/funame11/ZeroPass/releases).
 
+## Unreleased
+
+- **A new look** for the desktop application: a side bar in groups with icons, clearer login and code screens, better contrast, and a menu that shrinks in a narrow window.
+- **First steps** after creating a vault: recovery kit, backups and import, one after the other.
+- **The approval of an AI sign-in** shows the site first and lists what happens if you approve.
+- **Shortcuts**: Ctrl+N for a new login or note, Ctrl+L to lock.
+- **A new icon**, also for the browser extension.
+
 ## 0.1.0-beta.1 (2027-01-02)
 
 The first beta, for Windows 11 (x64).

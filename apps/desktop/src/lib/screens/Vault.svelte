@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, tick } from "svelte";
 
   import {
     api,
@@ -20,14 +20,20 @@
   import Codes from "../components/Codes.svelte";
   import Devices from "../components/Devices.svelte";
   import Generator from "../components/Generator.svelte";
+  import Icon, { type IconName } from "../components/Icon.svelte";
   import LoginForm from "../components/LoginForm.svelte";
   import LoginView from "../components/LoginView.svelte";
+  import Logo from "../components/Logo.svelte";
   import NoteEditor from "../components/NoteEditor.svelte";
   import NoteView from "../components/NoteView.svelte";
   import Passkeys from "../components/Passkeys.svelte";
   import Settings from "../components/Settings.svelte";
+  import Setup, { type Place } from "../components/Setup.svelte";
+  import Tile from "../components/Tile.svelte";
+  import Toast from "../components/Toast.svelte";
   import { userActive } from "../activity";
   import { byTitle, filterItems, hostOf } from "../search";
+  import { needsSetup, setupSteps, STEP_COUNT, stepsDone } from "../setup";
 
   let {
     status,
@@ -42,7 +48,7 @@
     onchanged: () => void;
   } = $props();
 
-  type Section = "logins" | "notes" | "codes" | "passkeys" | "generator" | "agents" | "devices" | "settings";
+  type Section = "setup" | "logins" | "notes" | "codes" | "passkeys" | "generator" | "agents" | "devices" | "settings";
   let section = $state<Section>("logins");
   let all: Summary[] = $state([]);
   let newer = $state(0);
@@ -54,10 +60,17 @@
   let search: HTMLInputElement | undefined = $state();
   let recoverable: RecoveryStatus | null = $state(null);
   let advice = $derived(recoverable ? recoveryAdvice(recoverable) : "");
+  /** The vault had no recovery kit when it was opened: the first steps are offered. */
+  let settingUp = $state(false);
+  let steps = $derived(setupSteps(recoverable, all.length));
+  let offersSetup = $derived(section === "setup" || (settingUp && stepsDone(steps) < STEP_COUNT));
+  /** The user went somewhere: nothing else chooses the screen. */
+  let chose = false;
 
   async function loadRecovery() {
     try {
       recoverable = await recovery.status();
+      if (needsSetup(recoverable)) settingUp = true;
     } catch {
       // Told on the settings screen, where it can be tried again.
     }
@@ -104,7 +117,25 @@
     }
   }
 
+  async function go(place: Place) {
+    if (place === "devices") {
+      choose("devices");
+      return;
+    }
+    choose("settings");
+    await tick();
+    document.getElementById(`settings-${place}`)?.scrollIntoView();
+  }
+
+  function create() {
+    chose = true;
+    selected = null;
+    details = null;
+    mode = "new";
+  }
+
   function choose(next: Section) {
+    chose = true;
     section = next;
     selected = null;
     details = null;
@@ -140,13 +171,23 @@
   const ACTIVE_MS = 60_000;
 
   onMount(() => {
-    void load();
-    void loadRecovery();
+    void Promise.all([load(), loadRecovery()]).then(() => {
+      if (!chose && settingUp && all.length === 0) section = "setup";
+    });
     const recoveryTimer = setInterval(() => void loadRecovery(), RECOVERY_MS);
     const keys = (event: KeyboardEvent) => {
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "f" && listed) {
+      if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) return;
+      const key = event.key.toLowerCase();
+      if (key === "l") {
+        event.preventDefault();
+        onlock();
+      } else if (key === "f" && listed) {
         event.preventDefault();
         search?.focus();
+      } else if (key === "n" && listed) {
+        event.preventDefault();
+        // Not under a question, nor over a form with something typed in it.
+        if (mode === "view" && document.querySelector("dialog[open]") === null) create();
       }
     };
     const onFocus = () => void load();
@@ -167,16 +208,36 @@
     };
   });
 
-  const sections: { id: Section; label: string }[] = [
-    { id: "logins", label: "Logins" },
-    { id: "notes", label: "Secure notes" },
-    { id: "codes", label: "One-time codes" },
-    { id: "passkeys", label: "Passkeys" },
-    { id: "generator", label: "Password generator" },
-    { id: "agents", label: "AI sign-ins" },
-    { id: "devices", label: "Devices" },
-    { id: "settings", label: "Settings" },
+  interface Entry {
+    id: Section;
+    label: string;
+    icon: IconName;
+  }
+
+  /** What is in the vault, tools, and what is set once. */
+  const groups: Entry[][] = [
+    [
+      { id: "logins", label: "Logins", icon: "key" },
+      { id: "notes", label: "Secure notes", icon: "note" },
+      { id: "codes", label: "One-time codes", icon: "clock" },
+      { id: "passkeys", label: "Passkeys", icon: "passkey" },
+    ],
+    [
+      { id: "generator", label: "Password generator", icon: "dice" },
+      { id: "agents", label: "AI sign-ins", icon: "agent" },
+    ],
+    [
+      { id: "devices", label: "Devices", icon: "devices" },
+      { id: "settings", label: "Settings", icon: "settings" },
+    ],
   ];
+
+  /** Whether Windows Hello has to open what `id` shows. */
+  function locked(id: Section): boolean {
+    if (id !== "codes" && id !== "passkeys") return false;
+    const domain = domainState(status, id === "codes" ? "totp" : "passkey");
+    return domain?.available === true && !domain.unlocked;
+  }
 
   function subtitle(item: Summary): string {
     if (item.username) return item.username;
@@ -185,67 +246,94 @@
   }
 </script>
 
+{#snippet entryButton(entry: Entry)}
+  <button
+    class="nav"
+    class:active={section === entry.id}
+    onclick={() => choose(entry.id)}
+    aria-current={section === entry.id ? "page" : undefined}
+    title={entry.label}
+  >
+    <Icon name={entry.icon} />
+    <span class="label">{entry.label}</span>
+    {#if entry.id === "logins"}<span class="count">{logins.length}</span>{/if}
+    {#if entry.id === "notes"}<span class="count">{all.length - logins.length}</span>{/if}
+    {#if locked(entry.id)}<span class="closed" title="Opens with Windows Hello"><Icon name="lock" size={14} /></span>{/if}
+    {#if entry.id === "settings" && advice}<span class="dot" title={advice}></span>{/if}
+  </button>
+{/snippet}
+
 <div class="layout" class:listed>
   <nav class="sidebar">
     <div class="brand">
-      <div class="logo" aria-hidden="true"></div>
-      <span>ZeroPass</span>
+      <Logo />
+      <span class="label">ZeroPass</span>
     </div>
-    <ul>
-      {#each sections as entry (entry.id)}
-        <li>
-          <button
-            class="nav"
-            class:active={section === entry.id}
-            onclick={() => choose(entry.id)}
-            aria-current={section === entry.id ? "page" : undefined}
-          >
-            {entry.label}
-            {#if entry.id === "logins"}<span class="count">{logins.length}</span>{/if}
-            {#if entry.id === "notes"}<span class="count">{all.length - logins.length}</span>{/if}
-            {#if entry.id === "settings" && advice}<span class="dot" title={advice}></span>{/if}
-          </button>
-        </li>
-      {/each}
-    </ul>
-    <div class="foot">
-      <button class="button" onclick={onlock}>Lock</button>
-    </div>
+    {#if offersSetup}
+      <button
+        class="nav"
+        class:active={section === "setup"}
+        onclick={() => choose("setup")}
+        aria-current={section === "setup" ? "page" : undefined}
+        title="Finish setup"
+      >
+        <Icon name="check" />
+        <span class="label">Finish setup</span>
+        <span class="count">{stepsDone(steps)} of {STEP_COUNT}</span>
+      </button>
+    {/if}
+    {#each groups as group, index (index)}
+      <ul class:last={index === groups.length - 1}>
+        {#each group as entry (entry.id)}
+          <li>{@render entryButton(entry)}</li>
+        {/each}
+      </ul>
+    {/each}
+    <button class="button lock" onclick={onlock} aria-keyshortcuts="Control+L" title="Lock (Ctrl+L)">
+      <Icon name="lock" />
+      <span class="label">Lock</span>
+      <span class="key-hint" aria-hidden="true">Ctrl+L</span>
+    </button>
   </nav>
 
   {#if listed}
     <section class="list">
       <div class="list-head">
-        <input
-          bind:this={search}
-          class="input"
-          type="search"
-          placeholder="Search (Ctrl+F)"
-          bind:value={query}
-          aria-label="Search"
-        />
+        <label class="search">
+          <Icon name="search" size={16} />
+          <input
+            bind:this={search}
+            type="search"
+            placeholder="Search"
+            bind:value={query}
+            aria-label="Search"
+            aria-keyshortcuts="Control+F"
+          />
+          {#if query === ""}<span class="key-hint" aria-hidden="true">Ctrl+F</span>{/if}
+        </label>
         <button
-          class="button primary"
-          onclick={() => {
-            selected = null;
-            details = null;
-            mode = "new";
-          }}
-          title={section === "notes" ? "New secure note" : "New login"}>+</button
+          class="button primary new"
+          onclick={create}
+          aria-label={section === "notes" ? "New secure note" : "New login"}
+          aria-keyshortcuts="Control+N"
+          title={section === "notes" ? "New secure note" : "New login"}><Icon name="plus" /></button
         >
       </div>
       <ul class="items">
         {#each shown as item (item.id)}
           <li>
             <button class="item" class:active={selected === item.id} onclick={() => void open(item.id)}>
-              <span class="item-title">{item.title || "(no title)"}</span>
-              <span class="item-sub muted">{subtitle(item)}</span>
+              <Tile title={item.title} />
+              <span class="item-text">
+                <span class="item-title">{item.title || "(no title)"}</span>
+                <span class="item-sub muted">{subtitle(item)}</span>
+              </span>
             </button>
           </li>
         {:else}
           <li class="empty muted">
             {#if query}
-              Nothing matches “{query}”.
+              Nothing matches “{query}”. Try part of the site’s address.
             {:else if section === "notes"}
               No secure notes yet.
             {:else}
@@ -258,7 +346,7 @@
   {/if}
 
   <main class="content">
-    {#if advice && section !== "settings"}
+    {#if advice && section !== "settings" && section !== "setup"}
       <p class="notice warn banner">
         <span>{advice}</span>
         <button class="link" onclick={() => choose("settings")}>Open Settings</button>
@@ -270,7 +358,9 @@
       <p class="notice warn">{newerNotice(newer)}</p>
     {/if}
 
-    {#if section === "codes"}
+    {#if section === "setup"}
+      <Setup {steps} ongo={(place) => void go(place)} />
+    {:else if section === "codes"}
       <Codes domain={domainState(status, "totp")} {logins} {onchanged} />
     {:else if section === "passkeys"}
       <Passkeys domain={domainState(status, "passkey")} {onchanged} />
@@ -325,60 +415,65 @@
   </main>
 </div>
 
+<Toast />
+
 <style>
   .layout {
     height: 100%;
     display: grid;
-    grid-template-columns: 200px 1fr;
+    grid-template-columns: 208px minmax(0, 1fr);
   }
 
   .layout.listed {
-    grid-template-columns: 200px 300px 1fr;
+    grid-template-columns: 208px 280px minmax(0, 1fr);
   }
 
   .sidebar {
     display: flex;
     flex-direction: column;
+    gap: 16px;
+    padding: 16px 8px 12px;
     border-right: 1px solid var(--border);
     background: var(--surface);
     min-height: 0;
+    overflow-y: auto;
   }
 
   .brand {
     display: flex;
     align-items: center;
     gap: 10px;
-    padding: 16px;
+    padding: 0 8px;
+    font-size: 15px;
     font-weight: 700;
-  }
-
-  .logo {
-    width: 26px;
-    height: 26px;
-    border-radius: 7px;
-    background: linear-gradient(135deg, #1e40af, #0e7490);
   }
 
   .sidebar ul {
     list-style: none;
     margin: 0;
-    padding: 0 8px;
+    padding: 0;
     display: flex;
     flex-direction: column;
     gap: 2px;
-    flex: 1;
+  }
+
+  .sidebar ul.last {
+    margin-top: auto;
   }
 
   .nav {
     width: 100%;
+    min-height: 36px;
+    flex: none;
     display: flex;
     align-items: center;
-    gap: 8px;
-    padding: 8px 10px;
+    gap: 10px;
+    padding: 0 10px;
     border: 0;
     border-radius: var(--radius);
     background: transparent;
     text-align: left;
+    white-space: nowrap;
     cursor: pointer;
   }
 
@@ -388,12 +483,15 @@
 
   .nav.active {
     background: var(--accent-soft);
+    color: var(--on-accent-soft);
     font-weight: 600;
   }
 
-  .count {
+  .count,
+  .closed {
     margin-left: auto;
     font-size: 12px;
+    font-weight: 400;
     color: var(--text-3);
   }
 
@@ -405,11 +503,15 @@
     background: var(--warn);
   }
 
-  .foot {
-    padding: 12px;
-    border-top: 1px solid var(--border);
-    display: flex;
-    flex-direction: column;
+  .lock {
+    flex: none;
+    justify-content: flex-start;
+    gap: 10px;
+    padding: 0 10px;
+  }
+
+  .lock .key-hint {
+    margin-left: auto;
   }
 
   .list {
@@ -422,23 +524,67 @@
   .list-head {
     display: flex;
     gap: 8px;
-    padding: 12px;
-    border-bottom: 1px solid var(--border);
+    padding: 14px 12px 10px;
+  }
+
+  .search {
+    flex: 1;
+    min-width: 0;
+    min-height: 36px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 0 8px 0 10px;
+    border: 1px solid var(--control);
+    border-radius: var(--radius);
+    background: var(--surface);
+    color: var(--text-3);
+  }
+
+  .search:focus-within {
+    border-color: var(--focus);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--focus) 25%, transparent);
+  }
+
+  .search input {
+    flex: 1;
+    width: 0;
+    padding: 0;
+    border: 0;
+    outline: none;
+    background: transparent;
+    color: var(--text);
+  }
+
+  .search input::placeholder {
+    color: var(--text-3);
+    opacity: 1;
+  }
+
+  .new {
+    width: 36px;
+    flex: none;
+    padding: 0;
   }
 
   .items {
     list-style: none;
     margin: 0;
-    padding: 6px;
+    padding: 0 6px 6px;
     overflow: auto;
     flex: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
   }
 
   .item {
     width: 100%;
     display: flex;
-    flex-direction: column;
-    padding: 8px 10px;
+    align-items: center;
+    gap: 11px;
+    min-height: 54px;
+    padding: 7px 10px;
     border: 0;
     border-radius: var(--radius);
     background: transparent;
@@ -454,11 +600,23 @@
     background: var(--accent-soft);
   }
 
+  .item-text {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    line-height: 1.4;
+  }
+
   .item-title,
   .item-sub {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+
+  .item-title {
+    font-weight: 600;
   }
 
   .item-sub {
@@ -471,7 +629,7 @@
   }
 
   .content {
-    padding: 24px 28px;
+    padding: 24px 26px;
     overflow: auto;
     min-height: 0;
     display: flex;
@@ -505,5 +663,57 @@
     flex-direction: column;
     gap: 16px;
     max-width: 560px;
+  }
+
+  /* A narrow window: the menu shrinks to its icons, whose names stay for
+     screen readers and as tooltips. */
+  @media (max-width: 860px) {
+    .layout {
+      grid-template-columns: 56px minmax(0, 1fr);
+    }
+
+    .layout.listed {
+      grid-template-columns: 56px 240px minmax(0, 1fr);
+    }
+
+    .sidebar {
+      gap: 8px;
+      padding-top: 12px;
+    }
+
+    .brand {
+      padding: 0 7px;
+    }
+
+    .label {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+    }
+
+    .nav,
+    .lock {
+      position: relative;
+      justify-content: center;
+      padding: 0;
+    }
+
+    .count,
+    .closed,
+    .lock .key-hint {
+      display: none;
+    }
+
+    .dot {
+      position: absolute;
+      top: 6px;
+      right: 6px;
+    }
+
+    .content {
+      padding: 18px;
+    }
   }
 </style>

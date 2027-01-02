@@ -12,10 +12,13 @@
   } from "../api";
   import { userActive } from "../activity";
   import { byTitle } from "../search";
-  import ConfirmButton from "./ConfirmButton.svelte";
   import CopyButton from "./CopyButton.svelte";
+  import Countdown from "./Countdown.svelte";
+  import Icon from "./Icon.svelte";
   import MissingDomain from "./MissingDomain.svelte";
+  import MoreMenu from "./MoreMenu.svelte";
   import ReceiveKeys from "./ReceiveKeys.svelte";
+  import Tile from "./Tile.svelte";
 
   let {
     domain,
@@ -196,9 +199,9 @@
     <h2>One-time codes</h2>
     {#if unlocked}
       <div class="head-tools">
-        <button class="button small" onclick={() => void hide()} title="Lock the one-time codes now">Hide codes</button>
-        <button class="button small" onclick={() => (adding = !adding)}>
-          {adding ? "Close" : "Add"}
+        <button class="button" onclick={() => void hide()}><Icon name="lock" size={16} />Lock codes</button>
+        <button class="button" onclick={() => (adding = !adding)}>
+          {#if adding}Close{:else}<Icon name="plus" size={16} />Add a code{/if}
         </button>
       </div>
     {/if}
@@ -262,20 +265,30 @@
     {:else if entries.length === 0}
       <p class="muted">No one-time codes yet.</p>
     {/if}
-    <ul class="list">
-      {#each entries as entry (entry.summary.id)}
-        <li class="card entry">
-          <div class="who">
-            <strong>{entry.summary.title || "(no issuer)"}</strong>
-            <span class="muted">{entry.summary.username}</span>
-          </div>
-          <span class="code mono" aria-label="current code">{grouped(entry.code)}</span>
-          <span class="remaining muted" title="seconds until the next code">{entry.remaining}s</span>
-          <CopyButton id={entry.summary.id} field="code" onerror={(message) => (error = message)} />
-          <ConfirmButton label="Delete" question="Delete these codes?" onconfirm={() => void remove(entry)} />
-        </li>
-      {/each}
-    </ul>
+    {#if entries.length > 0}
+      <ul class="rows">
+        {#each entries as entry (entry.summary.id)}
+          <li class="entry">
+            <Tile title={entry.summary.title} />
+            <div class="who">
+              <strong>{entry.summary.title || "(no issuer)"}</strong>
+              <span class="muted">{entry.summary.username}</span>
+            </div>
+            <span class="code mono" aria-label="current code">{grouped(entry.code)}</span>
+            <Countdown remaining={entry.remaining} />
+            <CopyButton id={entry.summary.id} field="code" look="primary" onerror={(message) => (error = message)} />
+            <MoreMenu
+              what={entry.summary.title || "this code"}
+              question="Delete these codes?"
+              ondelete={() => void remove(entry)}
+            />
+          </li>
+        {/each}
+      </ul>
+      <p class="muted opened">
+        <Icon name="shield" />Opened by Windows Hello. The codes lock after a minute without use.
+      </p>
+    {/if}
   {/if}
 
   {#if error}
@@ -333,21 +346,12 @@
     margin: 0;
   }
 
-  .list {
-    list-style: none;
-    margin: 0;
-    padding: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-  }
-
   .entry {
     display: flex;
     align-items: center;
     gap: 12px;
-    padding: 10px 14px;
-    box-shadow: none;
+    min-height: 72px;
+    padding: 10px 10px 10px 16px;
   }
 
   .who {
@@ -365,14 +369,14 @@
   }
 
   .code {
-    font-size: 22px;
-    letter-spacing: 0.04em;
-    color: var(--accent);
+    font-size: 24px;
+    letter-spacing: 0.03em;
+    white-space: nowrap;
   }
 
-  .remaining {
-    width: 32px;
-    text-align: right;
-    font-size: 12px;
+  .opened {
+    display: flex;
+    gap: 8px;
+    font-size: 13px;
   }
 </style>

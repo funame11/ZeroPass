@@ -84,6 +84,9 @@ merges the build configuration only and is not part of the page.
 
 ## Icons
 
-`src-tauri/icons/` was generated from `src-tauri/icons/source.png` with
-`npx @tauri-apps/cli icon` (only the files listed in `tauri.conf.json` are
-kept).
+`src-tauri/icons/icon.svg` is the master: a zero whose counter is a keyhole.
+`icon-small.svg` is the same with a larger zero, for 32 pixels and less. After
+a change, `node make-icons.mjs` renders both with the installed Edge into the
+files listed in `tauri.conf.json` and into the icons of the browser extension
+(`apps/extension/public/icon/`). `src/lib/components/Logo.svelte` draws the
+same shape.

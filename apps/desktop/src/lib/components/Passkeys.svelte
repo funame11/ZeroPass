@@ -1,9 +1,11 @@
 <script lang="ts">
   import { api, errorMessage, isCommandError, items, newerNotice, type DomainState, type Summary } from "../api";
   import { byTitle } from "../search";
-  import ConfirmButton from "./ConfirmButton.svelte";
+  import Icon from "./Icon.svelte";
   import MissingDomain from "./MissingDomain.svelte";
+  import MoreMenu from "./MoreMenu.svelte";
   import ReceiveKeys from "./ReceiveKeys.svelte";
+  import Tile from "./Tile.svelte";
 
   let {
     domain,
@@ -89,7 +91,7 @@
   <header>
     <h2>Passkeys</h2>
     {#if unlocked}
-      <button class="button small" onclick={() => void hide()} title="Lock the passkeys now">Hide passkeys</button>
+      <button class="button" onclick={() => void hide()}><Icon name="lock" size={16} />Lock passkeys</button>
     {/if}
   </header>
 
@@ -127,21 +129,24 @@
     {#if passkeys.length === 0 && unreadable === 0}
       <p class="muted">No passkeys yet.</p>
     {/if}
-    <ul class="list">
-      {#each passkeys as passkey (passkey.id)}
-        <li class="card entry">
-          <div class="who">
-            <strong>{passkey.title}</strong>
-            <span class="muted">{passkey.username || "(no account name)"}</span>
-          </div>
-          <ConfirmButton
-            label="Delete"
-            question="Delete this passkey? The site is not told: remove it there too."
-            onconfirm={() => void remove(passkey)}
-          />
-        </li>
-      {/each}
-    </ul>
+    {#if passkeys.length > 0}
+      <ul class="rows">
+        {#each passkeys as passkey (passkey.id)}
+          <li class="entry">
+            <Tile title={passkey.title} />
+            <div class="who">
+              <strong>{passkey.title}</strong>
+              <span class="muted">{passkey.username || "(no account name)"}</span>
+            </div>
+            <MoreMenu
+              what={passkey.title}
+              question="Delete this passkey? The site is not told: remove it there too."
+              ondelete={() => void remove(passkey)}
+            />
+          </li>
+        {/each}
+      </ul>
+    {/if}
   {/if}
 
   {#if error}
@@ -172,10 +177,6 @@
     box-shadow: none;
   }
 
-  .small {
-    font-size: 12px;
-  }
-
   .unreadable {
     display: flex;
     flex-direction: column;
@@ -186,21 +187,12 @@
     margin: 0;
   }
 
-  .list {
-    list-style: none;
-    margin: 0;
-    padding: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-  }
-
   .entry {
     display: flex;
     align-items: center;
     gap: 12px;
-    padding: 10px 14px;
-    box-shadow: none;
+    min-height: 60px;
+    padding: 10px 10px 10px 16px;
   }
 
   .who {

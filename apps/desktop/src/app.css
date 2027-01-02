@@ -3,13 +3,16 @@
   --surface: #ffffff;
   --surface-2: #eef2f8;
   --border: #d7deea;
+  --control: #8492a8;
   --text: #0f172a;
   --text-2: #475569;
-  --text-3: #64748b;
+  /* At least 4.5:1 on every surface, the selected row included. */
+  --text-3: #55627a;
   --accent: #1d4ed8;
   --accent-hover: #1e40af;
   --accent-text: #ffffff;
   --accent-soft: #dbe6ff;
+  --on-accent-soft: #1e40af;
   --danger: #b91c1c;
   --danger-soft: #fde2e2;
   --ok: #047857;
@@ -20,6 +23,8 @@
   --radius: 8px;
   --radius-lg: 12px;
   --shadow: 0 1px 2px rgb(15 23 42 / 6%), 0 4px 16px rgb(15 23 42 / 6%);
+  /* For what lies over the page. */
+  --shadow-over: 0 8px 28px rgb(15 23 42 / 18%);
   --mono: ui-monospace, "Cascadia Mono", "SF Mono", Menlo, Consolas, monospace;
   color-scheme: light;
   font-family:
@@ -37,13 +42,15 @@
     --surface: #162033;
     --surface-2: #1d2a40;
     --border: #2c3b55;
+    --control: #64748f;
     --text: #e6ebf5;
     --text-2: #b4c0d4;
-    --text-3: #8a98b0;
+    --text-3: #a9b6cc;
     --accent: #4f7dff;
     --accent-hover: #6b91ff;
     --accent-text: #0b1020;
     --accent-soft: #1f3366;
+    --on-accent-soft: #b9ccff;
     --danger: #f87171;
     --danger-soft: #3b1d24;
     --ok: #34d399;
@@ -52,6 +59,7 @@
     --warn-soft: #3a2d12;
     --focus: #7aa2ff;
     --shadow: 0 1px 2px rgb(0 0 0 / 30%), 0 4px 16px rgb(0 0 0 / 30%);
+    --shadow-over: 0 8px 28px rgb(0 0 0 / 50%);
     color-scheme: dark;
   }
 }
@@ -118,8 +126,8 @@ select {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
-  min-height: 34px;
+  gap: 7px;
+  min-height: 36px;
   padding: 6px 14px;
   border: 1px solid var(--border);
   border-radius: var(--radius);
@@ -160,6 +168,7 @@ select {
 .button.ghost {
   border-color: transparent;
   background: transparent;
+  color: var(--on-accent-soft);
 }
 
 .button.ghost:hover:not(:disabled) {
@@ -170,6 +179,52 @@ select {
   min-height: 28px;
   padding: 3px 10px;
   font-size: 13px;
+}
+
+/* A button that is only a picture: it needs an aria-label. */
+.icon-button {
+  width: 36px;
+  height: 36px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--text-2);
+  cursor: pointer;
+}
+
+.icon-button:hover {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+/* A key to press: decoration, as the button also says it (aria-keyshortcuts). */
+.key-hint {
+  padding: 0 5px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--surface);
+  font-size: 11px;
+  font-weight: 400;
+  line-height: 16px;
+  color: var(--text-3);
+  white-space: nowrap;
+}
+
+/* Rows in one frame, as for the fields of a login. */
+.rows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+}
+
+.rows > * + * {
+  border-top: 1px solid var(--border);
 }
 
 .field {
@@ -186,9 +241,9 @@ select {
 
 .input {
   width: 100%;
-  min-height: 34px;
+  min-height: 36px;
   padding: 6px 10px;
-  border: 1px solid var(--border);
+  border: 1px solid var(--control);
   border-radius: var(--radius);
   background: var(--surface);
 }

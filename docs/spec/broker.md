@@ -204,21 +204,21 @@ pending ────────────────▶ approved ───�
 - 承認画面の文言（アプリの表示は英語）:
 
 ```
-Sign-in request from an AI agent
-
-An AI agent asks to sign in to this site as you.
+An AI agent asks to sign in as you                      Expires in 1:43
 
   Site           https://github.com
-  Login          GitHub · alice
-  Requested by   claude-code 2.1.0   (the name it gives itself; ZeroPass cannot check it)
-  Expires in     1:43
+  Login          GitHub
+                 alice
+  Requested by   claude-code 2.1.0
+                 The name it gives itself; ZeroPass cannot check it.
 
-If you approve, ZeroPass signs in to this site for the AI, once, within
-2 minutes: in the AI's browser, it opens the sign-in page, fills in this
-login's user name and password, sends them and checks that it worked. If
-the site asks for a one-time code, ZeroPass asks you again first. The AI
-is not given the password. After signing in, the AI can use your account
-on this site.
+If you approve
+  - Once, within 2 minutes, ZeroPass opens the sign-in page in the AI's
+    browser, fills in this login's user name and password, sends them and
+    checks that it worked.
+  - The AI is not given the password.
+  - If the site asks for a one-time code, ZeroPass asks you again first.
+  - After signing in, the AI can use your account on this site.
 
 Approve only if you asked an AI agent to sign in just now.
 
@@ -244,7 +244,7 @@ zp-cli agent revoke --all     待ち中と承認済み（未使用）の要求�
 ### 6.3 ペア済みの端末での承認
 
 - 要求は監査ログのアイテム（§8.1）として金庫に書かれ、同期でほかの端末に届く。ほかの端末は、待ち中（状態が `pending`）で要求から 2 分以内のものを承認・拒否できる。
-- スマホのアプリ: 「Devices」から開く `AI sign-in requests` の画面に待ち中の要求を出す。この画面を開いたときは、前の同期からの時間によらず同期する（`android.md` §5）。文言はデスクトップの承認画面と同じ（`Requested on`: 要求した端末の名前を加える。金庫の知らない端末なら ID の先頭）。その下に、全端末の最近の記録（30 件）を出す。承認した要求は、要求した端末が従うまで「Answered here」と出る。拒否した要求は、その場で `Denied here` と出る（§8.3）。
+- スマホのアプリ: 「Devices」から開く `AI sign-in requests` の画面に待ち中の要求を出す。この画面を開いたときは、前の同期からの時間によらず同期する（`android.md` §5）。伝える内容はデスクトップの承認画面と同じだが、P8-10 より前の文言のまま（見出しは `Sign-in request from an AI agent`、続けて `An AI agent asks to sign in to this site as you.`。承認すると起きることは箇条書きでなく 1 つの段落）（`Requested on`: 要求した端末の名前を加える。金庫の知らない端末なら ID の先頭）。その下に、全端末の最近の記録（30 件）を出す。承認した要求は、要求した端末が従うまで「Answered here」と出る。拒否した要求は、その場で `Denied here` と出る（§8.3）。
 - 承認には本人確認（生体認証。ハードウェアのドメインがなければマスターパスワード）が要る。決定はアイテム（§8.2）として書き、すぐ同期する。
 - 要求した端末の金庫デーモンは、同期で決定が届いたら（`SyncApply` で書かれたアイテムを見る。定期的に金庫を読み直すことはしない）、その要求が待ち中なら決定に従う。届いた時点で、要求した端末の時計で 2 分を過ぎていれば従わない（期限切れ）。承認済みの要求への「取り消し」の決定には、届いた時点で従う。1 つの要求に複数の決定があれば、決めた時刻の早いものを採る。
 - 同期の速さは経路による（LAN で数秒）。間に合わなければ期限切れになる。要求した端末の時計が正であり、ほかの端末に出す残り時間は目安である。

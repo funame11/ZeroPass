@@ -23,7 +23,7 @@ const STYLE = `
 }
 .head { display: flex; align-items: center; gap: 6px; padding: 6px 10px; font-size: 11px;
   color: #475569; background: #f1f5f9; border-bottom: 1px solid #e2e8f0; }
-.logo { width: 12px; height: 12px; border-radius: 3px; background: linear-gradient(135deg, #1e40af, #0e7490); }
+.logo { width: 12px; height: 12px; border-radius: 3px; background: radial-gradient(ellipse 12% 20%, #1d4ed8 90%, transparent), radial-gradient(ellipse 31% 39%, #fff 92%, transparent) #1d4ed8; }
 button.item { display: flex; flex-direction: column; align-items: flex-start; width: 100%;
   padding: 8px 10px; border: 0; background: none; text-align: left; cursor: pointer; font: inherit; color: inherit; }
 button.item:hover, button.item:focus-visible { background: #dbe6ff; outline: none; }
