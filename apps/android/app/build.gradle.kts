@@ -14,8 +14,8 @@ android {
         applicationId = "io.github.makomooss.zeropass"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0-beta.1"
+        versionCode = 2
+        versionName = "0.1.0-beta.2"
         ndk {
             // The ABIs build-core.sh builds the Rust core for: phones and the
             // emulator.
